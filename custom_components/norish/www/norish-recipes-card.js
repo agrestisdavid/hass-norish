@@ -411,7 +411,8 @@ class NorishRecipesCard extends HTMLElement {
     this.recipes = recipes;
     const current = new Map(recipes.map(r => [r.id, r]));
     if (this.startId === undefined && recipes.length) {
-      this.startId = !this.browsed && current.has(next_recipe_id) ? next_recipe_id : null;
+      const nextPlannedRecipeId = this._hass?.state?.attributes?.week_data?.find(d => d.meals?.length > 0)?.meals[0]?.recipe_id;
+    this.startId = !this.browsed && current.has(nextPlannedRecipeId) ? nextPlannedRecipeId : null;
     }
     for (const [id, choice] of this.excluded) {
       if (choice.revision !== current.get(id)?.revision) this.excluded.delete(id);
