@@ -1,0 +1,780 @@
+/* Bundled Home Assistant card. No library, resource registration or build required. */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const STYLES = `
+:host{display:block;container-type:inline-size;font-family:var(--ha-font-family-body,Roboto,system-ui,sans-serif);color:var(--primary-text-color)}
+*{box-sizing:border-box}
+ha-card{container-type:size;display:flex;flex-direction:column;height:var(--norish-card-height,560px);overflow:hidden;background:var(--card-background-color);border-radius:var(--ha-card-border-radius,12px);border:1px solid var(--divider-color)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
+:focus-visible{outline:3px solid var(--primary-color);outline-offset:-3px}
+:is(.main,.next,.add,[aria-pressed=true]):focus-visible{outline-color:var(--text-primary-color);outline-offset:-5px}
+.top{display:flex;justify-content:space-between;align-items:baseline;padding:16px 16px 12px}
+h2{margin:0;overflow-wrap:anywhere;font-size:22px;font-weight:500;line-height:1.2;text-wrap:balance}
+.dim{color:var(--secondary-text-color);font-size:14px}
+.row{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scroll-padding-left:16px;padding:0 16px 16px;scrollbar-width:none;flex:1;min-height:0;cursor:grab;user-select:none;-webkit-user-select:none}
+.row.drag{cursor:grabbing;scroll-snap-type:none}.row.drag *{pointer-events:none}
+.row::-webkit-scrollbar{display:none}
+.front,.photo{background:var(--secondary-text-color)}
+.dish{flex:0 0 min(82%,340px);height:100%;scroll-snap-align:start;perspective:1200px}
+.flip{position:relative;height:100%;transform-style:preserve-3d;transition:transform .45s cubic-bezier(.3,.7,.3,1)}
+.turned .flip{transform:rotateY(180deg)}
+.front,.rear{position:absolute;inset:0;border-radius:10px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.front{width:100%;color:#fff;cursor:inherit}
+.rear{transform:rotateY(180deg);display:flex;flex-direction:column;padding:8px 14px 14px;background:var(--secondary-background-color)}
+.copy{flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;margin:2px;overflow-wrap:anywhere}
+.copy h2{font-size:20px}
+.copy p{margin:8px 0 0;color:var(--secondary-text-color);font-size:15px;line-height:1.45;white-space:pre-line}
+.turn{flex:none;align-self:flex-end;width:48px;height:48px;margin-right:-6px;display:grid;place-items:center;border-radius:50%;color:var(--secondary-text-color)}
+.act{flex:none;display:grid;grid-template-columns:28px minmax(0,1fr);overflow-wrap:anywhere;gap:14px;align-items:center;min-height:64px;margin-top:10px;padding:0 16px;border-radius:10px;font-size:17px;font-weight:500;background:var(--card-background-color)}
+.act svg{color:var(--primary-color)}
+.act.main{background:var(--primary-color);color:var(--text-primary-color)}.act.main svg{color:inherit}
+@container (max-height:500px){
+ .rear{padding:4px 10px 10px}.turn{height:42px;width:42px}
+ .act{min-height:46px;margin-top:6px;gap:8px;padding:0 10px;font-size:16px}
+ .copy h2{font-size:18px}
+}
+@container (max-width:330px){.act{gap:6px;padding:0 8px;font-size:15px}}
+@media (prefers-reduced-motion:reduce){.flip{transition:none}}
+.sheet{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px}
+.confirm{flex:none;padding:0 16px 10px}
+.sheet h3{margin:20px 0 10px;font-size:16px;font-weight:500}
+.days{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px;flex:none}.days::-webkit-scrollbar{display:none}
+.day{flex:none;width:60px;min-height:68px;border-radius:10px;text-align:center;background:var(--secondary-background-color)}
+.day b{display:block;font-size:20px;font-weight:500}.day span{font-size:13px}
+.slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.slots button{overflow-wrap:anywhere;min-height:52px;border-radius:10px;text-align:center;background:var(--secondary-background-color)}
+.day[aria-pressed=true],.slots [aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color)}
+.other{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;margin-top:8px}
+.other input{min-width:0;max-width:60%;min-height:44px;padding:0 10px;font:inherit;font-size:16px;color:inherit;background:var(--secondary-background-color);border:0;border-radius:8px;color-scheme:inherit}
+.notice{padding:6px 16px;font-size:14px;color:var(--secondary-text-color)}
+.sheet .notice{padding:6px 0}
+.cookbar{display:flex;justify-content:space-between;align-items:center}
+.cookbar .link{min-height:52px;padding:0 16px;color:var(--primary-color);font-weight:500}
+.steps{display:flex;gap:min(4px,calc(35cqi / var(--count)));padding:12px 16px 0;flex:none}.steps i{flex:1;height:4px;border-radius:2px;background:var(--divider-color)}.steps i.on{background:var(--primary-color)}
+.step{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;white-space:pre-line;padding:20px 16px;touch-action:pan-y}
+.step h3{margin:12px 0 0;font-size:18px;color:var(--primary-color);overflow-wrap:anywhere}
+.step p{margin:8px 0 0;font-size:clamp(22px,6.4cqi,34px);line-height:1.35;overflow-wrap:anywhere}
+.need .ing{cursor:default;grid-template-columns:minmax(0,1fr) auto}.need{padding:4px 16px 0}
+.walk{flex:none;display:grid;grid-template-columns:1fr 2fr;gap:10px;padding:0 16px 16px}
+.walk button{overflow-wrap:anywhere;min-height:60px;border-radius:10px;text-align:center;font-weight:500;font-size:17px;background:var(--secondary-background-color)}
+.walk .next{background:var(--primary-color);color:var(--text-primary-color)}
+.walk button:disabled{opacity:.4;cursor:default}
+.dish img,.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.cap{position:absolute;inset:auto 0 0;padding:56px 16px 14px;background:linear-gradient(transparent,rgba(0,0,0,.8))}
+.cap b{overflow-wrap:anywhere;display:block;font-size:20px;font-weight:500;line-height:1.25}
+.cap span{font-size:14px;opacity:.9}
+.open{flex:1;min-height:0;display:flex;flex-direction:column}
+.bar{flex:none;border-bottom:1px solid var(--divider-color)}
+.back{display:flex;align-items:center;gap:6px;min-height:52px;padding:0 18px 0 10px;font-weight:500;color:var(--primary-color)}
+.photo{position:relative;flex:none;height:clamp(48px,calc(var(--norish-card-height) - 425px),120px)}
+.body{flex:1;min-height:0;padding:14px 16px 10px;display:flex;flex-direction:column;min-width:0}
+.body h2{margin-bottom:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+.pick{display:flex;justify-content:space-between;align-items:center;margin-top:4px;min-height:44px;flex:none}
+.pick button{color:var(--primary-color);min-height:44px;padding:0 4px;font-size:14px;font-weight:500}
+ul{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.sec{overflow-wrap:anywhere;padding:14px 0 4px;font-size:14px;font-weight:500;color:var(--secondary-text-color)}
+.ing{display:grid;overflow-wrap:anywhere;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:48px;border-top:1px solid var(--divider-color)}
+.box{width:24px;height:24px;border-radius:5px;border:2px solid var(--secondary-text-color);display:grid;place-items:center;color:var(--text-primary-color)}
+[aria-checked=true] .box{background:var(--primary-color);border-color:var(--primary-color)}
+[aria-checked=false] .box svg{display:none}
+[aria-checked=false] .n{color:var(--secondary-text-color)}
+.amt{max-width:90px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
+.add{flex:none;margin-top:10px;width:100%;min-height:52px;border-radius:10px;text-align:center;font-weight:500;background:var(--primary-color);color:var(--text-primary-color)}
+.add:disabled{background:var(--divider-color);color:var(--secondary-text-color);cursor:default}
+.msg{flex:none;min-height:20px;max-height:40px;line-height:20px;overflow:auto;margin-top:8px;text-align:center;font-size:14px}
+.error{color:var(--error-color)}
+.nav{display:none;gap:4px}.nav button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}.nav button:hover{background:var(--divider-color)}
+.nav button:last-child svg{transform:scaleX(-1)}
+@media (hover:hover){.nav{display:flex}.top{align-items:center;padding:10px 10px 8px 16px}}
+.empty{margin:auto;padding:32px 16px;text-align:center}
+@container (min-width:640px){
+ .open{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-rows:minmax(0,1fr)}
+ .open .photo{height:auto}.open .photo img{position:absolute;inset:0}
+}`;
+const TICK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5"><path d="M4 12.5l5.5 5.5L20 7"/></svg>';
+const BACK = '<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 5l-7 7 7 7"/></svg>';
+
+
+const icon = d => `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const POT = icon('<path d="M5 10h14v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3zM2.5 12H5M19 12h2.5M9 3.5c-1 1.2 1 2 0 3.5M14 3.5c-1 1.2 1 2 0 3.5"/>');
+const DATE = icon('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>');
+const CART = icon('<path d="M3 4h2.5l2.2 11h10l2-8H6.3"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/>');
+const CLOSE = icon('<path d="M6 6l12 12M18 6L6 18"/>');
+const SLOTS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
+// Date-only calendar values, independent of the browser's zone and DST.
+const iso = d => d.toISOString().slice(0, 10);
+
+const messages = {
+  de: {
+    cook: 'Jetzt kochen', plan: 'Später kochen', shop: 'Zur Einkaufsliste', turn: 'Zurückdrehen',
+    slots: { Breakfast: 'Frühstück', Lunch: 'Mittagessen', Dinner: 'Abendessen', Snack: 'Snack' },
+    day: 'Wann?', meal: 'Welche Mahlzeit?', other: 'Anderer Tag', today: 'Heute', tomorrow: 'Morgen',
+    save: 'Einplanen', saving: 'Wird eingeplant …', planFailure: 'Nicht bestätigt. Bitte zuerst in Norish prüfen.',
+    refresh: 'Eingeplant. Kalender wird später aktualisiert.', invalid_plan: 'Bitte Datum prüfen.',
+    removed: 'Rezept nicht mehr verfügbar.', changed: 'Rezept aktualisiert.',
+    planned: (d, s) => 'Eingeplant: ' + d + ', ' + s,
+    step: (n, m) => 'Schritt ' + n + ' von ' + m, prev: 'Zurück', nextStep: 'Weiter', done: 'Fertig',
+    exit: 'Beenden', needs: 'Zutaten', toStep: 'Zum Schritt', noSteps: 'Dieses Rezept hat in Norish keine Kochschritte.',
+    title: 'Rezepte', count: n => n === 1 ? '1 Gericht' : n + ' Gerichte',
+    minutes: n => n + ' Min.', servings: n => n + (n === 1 ? ' Portion' : ' Portionen'),
+    loading: 'Rezepte werden geladen …', empty: 'Noch keine Rezepte. Importiere in Norish dein erstes Gericht.',
+    previous: 'Vorherige Gerichte', next: 'Weitere Gerichte', back: 'Zurück',
+    select: 'Was fehlt dir?', all: 'Alle auswählen', none: 'Alle abwählen',
+    busy: 'Wird hinzugefügt …', zero: 'Keine Zutat ausgewählt',
+    add: n => n + (n === 1 ? ' Zutat' : ' Zutaten') + ' auf die Einkaufsliste',
+    added: n => n + (n === 1 ? ' Zutat steht' : ' Zutaten stehen') + ' auf der Einkaufsliste',
+    failure: 'Hinzufügen fehlgeschlagen. Auswahl beibehalten.',
+    stale_recipe: 'Rezept geändert. Bitte Auswahl prüfen.',
+    invalid_target: 'Norish-Einkaufsliste nicht verfügbar. Bitte Liste und Berechtigungen prüfen.',
+    unavailable: 'Norish ist nicht erreichbar. Die Rezepte werden automatisch erneut abgerufen.',
+    connection: 'Rezepte konnten nicht geladen werden.', retry: 'Erneut versuchen',
+    list: 'Norish-Einkaufsliste', automatic: 'Automatisch (unsortiert)', height: 'Kartenhöhe (px)',
+    description: 'Rezepte kochen, einplanen oder Zutaten zur Einkaufsliste hinzufügen.',
+  },
+  en: {
+    cook: 'Cook now', plan: 'Cook later', shop: 'To shopping list', turn: 'Turn back',
+    slots: { Breakfast: 'Breakfast', Lunch: 'Lunch', Dinner: 'Dinner', Snack: 'Snack' },
+    day: 'When?', meal: 'Which meal?', other: 'Another day', today: 'Today', tomorrow: 'Tomorrow',
+    save: 'Add to plan', saving: 'Adding …', planFailure: 'Not confirmed. Check Norish before retrying.',
+    refresh: 'Planned. The calendar will refresh later.', invalid_plan: 'Check the date.',
+    removed: 'Recipe no longer available.', changed: 'Recipe updated.',
+    planned: (d, s) => 'Planned: ' + d + ', ' + s,
+    step: (n, m) => 'Step ' + n + ' of ' + m, prev: 'Back', nextStep: 'Next', done: 'Done',
+    exit: 'Exit', needs: 'Ingredients', toStep: 'Back to step', noSteps: 'This recipe has no cooking steps in Norish.',
+    title: 'Recipes', count: n => n === 1 ? '1 dish' : n + ' dishes',
+    minutes: n => n + ' min', servings: n => n + (n === 1 ? ' serving' : ' servings'),
+    loading: 'Loading recipes …', empty: 'No recipes yet. Import your first dish in Norish.',
+    previous: 'Previous dishes', next: 'More dishes', back: 'Back',
+    select: 'What do you need?', all: 'Select all', none: 'Deselect all',
+    busy: 'Adding …', zero: 'No ingredients selected',
+    add: n => 'Add ' + n + (n === 1 ? ' ingredient' : ' ingredients') + ' to shopping list',
+    added: n => n + (n === 1 ? ' ingredient' : ' ingredients') + ' added to shopping list',
+    failure: 'Unable to add items. Your selection has been kept.',
+    stale_recipe: 'Recipe changed. Check your selection.',
+    invalid_target: 'Norish shopping list unavailable. Check the list and permissions.',
+    unavailable: 'Norish is unreachable. The card will try again automatically.',
+    connection: 'Could not load recipes.', retry: 'Retry',
+    list: 'Norish shopping list', automatic: 'Automatic (unsorted)', height: 'Card height (px)',
+    description: 'Cook recipes, plan meals or add ingredients to your shopping list.',
+  },
+};
+const language = hass => (hass?.language || navigator.language).startsWith('de') ? 'de' : 'en';
+const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+const color = r => /^#[0-9a-f]{6}$/i.test(r.color) ? 'background:' + r.color : '';
+const photo = r => r.img?.startsWith('/local/norish_images/')
+  ? '<img src="' + esc(r.img) + '" alt="" draggable="false" loading="lazy">' : '';
+
+// A popup may slide off screen or become hidden without disconnecting the card.
+function keepScreenOn(card) {
+  if (!window.isSecureContext || !navigator.wakeLock) return () => {};
+  let inView = false, active = true, denied = false, request, lock;
+  const parents = [];
+  for (let node = card; node; node = node.assignedSlot || node.parentElement || node.getRootNode().host) {
+    parents.push(node);
+  }
+  const release = sentinel => sentinel?.release().catch(() => {});
+  const sync = async () => {
+    const visible = active && inView && !document.hidden && document.visibilityState === 'visible' &&
+      !parents.some(el => el.matches('[hidden],[inert],[aria-hidden="true"],.bubble-pop-up.is-closing')) &&
+      card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
+    if (!visible) {
+      request = null;
+      denied = false;
+      release(lock);
+      lock = null;
+      return;
+    }
+    if (request || lock || denied) return;
+    const token = request = {};
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      // The card may already be gone, or a new request may have superseded us.
+      if (request !== token) return release(sentinel);
+      lock = sentinel;
+      sentinel.addEventListener('release', () => {
+        if (lock === sentinel) lock = null;
+      }, { once: true });
+    } catch {
+      // Don't re-prompt on every style change. A new visibility cycle can retry.
+      if (request === token) denied = true;
+    } finally {
+      if (request === token) request = null;
+    }
+  };
+  const observer = new IntersectionObserver(entries => {
+    const entry = entries.at(-1);
+    inView = entry.isIntersecting && entry.intersectionRatio > 0;
+    sync();
+  }, { threshold: 0.001 });
+  observer.observe(card);
+  const changes = new MutationObserver(sync);
+  for (const el of parents) {
+    changes.observe(el, { attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden'] });
+  }
+  document.addEventListener('visibilitychange', sync);
+  return () => {
+    active = false;
+    observer.disconnect();
+    changes.disconnect();
+    document.removeEventListener('visibilitychange', sync);
+    sync();
+  };
+}
+
+class NorishRecipesCard extends HTMLElement {
+  static getConfigElement() { return document.createElement('norish-recipes-editor'); }
+  static getStubConfig() { return { height: 560 }; }
+  getCardSize() { return Math.ceil(this.height / 50); }
+  getGridOptions() { return { columns: 12, rows: Math.ceil((this.height + 8) / 64) }; }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' }).innerHTML = `<style>${STYLES}</style><ha-card></ha-card>`;
+    this.card = this.shadowRoot.querySelector('ha-card');
+    this.card.addEventListener('click', e => this.handleClick(e.target.closest('button')));
+    this.card.addEventListener('input', e => {
+      if ('date' in e.target.dataset) this.selectPlan({ date: e.target.value });
+    });
+    this.card.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && (this.open || this.turned)) {
+        e.stopPropagation();
+        if (this.open) this.leave(); else this.turn(null);
+      }
+    });
+    this.plans = new Map();
+    this.recipes = [];
+    this.excluded = new Map();
+    this.x = 0;
+    this.height = 560;
+    this.state = 'loading';
+  }
+
+  setConfig(config) {
+    const height = config.height ?? 560;
+    if (!Number.isInteger(height) || height < 400) throw new Error('height: ≥ 400 px');
+    this.height = height;
+    this.style.setProperty('--norish-card-height', height + 'px');
+    if (!this.config || this.config.list !== config.list) {
+      this.config = { ...config };
+      this.subscribe();
+    }
+  }
+
+  set hass(value) {
+    const reconnect = value.connection !== this._hass?.connection || this.lang !== language(value);
+    this._hass = value;
+    this.lang = language(value);
+    if (reconnect) this.subscribe();
+  }
+
+  connectedCallback() { this.subscribe(); }
+  disconnectedCallback() {
+    this.unsubscribe();
+    this.stopWake();
+  }
+
+  stopWake() {
+    this.releaseWake?.();
+    this.releaseWake = null;
+  }
+
+  unsubscribe() {
+    this.subscription = null;
+    this.stop?.();
+    this.stop = null;
+  }
+
+  async subscribe() {
+    this.unsubscribe();
+    if (!this.isConnected || !this._hass || !this.config) return;
+    const token = this.subscription = {};
+    this.state = 'loading';
+    this.draw();
+    try {
+      const stop = await this._hass.connection.subscribeMessage(event => {
+        if (this.subscription !== token) return;
+        this.updateCatalog(event);
+      }, {
+        type: 'norish/recipes/subscribe', language: this.lang,
+        ...(this.config.list && { entity_id: this.config.list }),
+      });
+      if (this.subscription === token) this.stop = stop;
+      else stop();
+    } catch {
+      if (this.subscription !== token) return;
+      this.state = 'connection';
+      this.draw();
+    }
+  }
+
+  updateCatalog({ entity_id, status, recipes }) {
+    const before = this.recipes.find(r => r.id === this.open);
+    const oldState = this.state;
+    if (this.target !== entity_id) {
+      this.excluded.clear();
+      this.plans.clear();
+      this.turned = this.open = this.mode = null;
+      this.x = 0;
+    }
+    this.recipes = recipes;
+    this.target = entity_id;
+    this.state = status === 'loading' || status === 'unavailable' ? status :
+      !entity_id ? 'invalid_target' : recipes.length || status === 'ready' ? null : 'loading';
+    const current = new Map(recipes.map(r => [r.id, r]));
+    for (const [id, choice] of this.excluded) {
+      if (choice.revision !== current.get(id)?.revision) this.excluded.delete(id);
+    }
+    for (const id of this.plans.keys()) if (!current.has(id)) this.plans.delete(id);
+    this.removed = this.turned && !current.has(this.turned);
+    if (this.removed) this.turned = this.open = this.mode = null;
+
+    const recipe = current.get(this.open);
+    // Don't replace a picker, a scrolled step or a selection for unrelated updates.
+    if (!oldState && !this.state && recipe && before?.revision === recipe.revision) return;
+    if (recipe && before && before.revision !== recipe.revision) {
+      this.changed = true;
+      if (this.mode === 'cook') {
+        const previous = before.steps?.[this.at];
+        const steps = recipe.steps || [];
+        const matches = s => previous && s?.text === previous.text && s.heading === previous.heading;
+        const match = matches(steps[this.at]) ? this.at : steps.findIndex(matches);
+        this.at = match < 0 ? Math.max(0, Math.min(this.at, steps.length - 1)) : match;
+      }
+    }
+    this.draw();
+  }
+
+  get t() { return messages[this.lang]; }
+  meta(r) {
+    return [r.min && this.t.minutes(r.min), r.servings && this.t.servings(r.servings)]
+      .filter(Boolean).join(', ');
+  }
+
+  draw(focus) {
+    const r = this.recipes.find(x => x.id === this.open);
+    if (!this.state && this.mode === 'cook' && r) this.releaseWake ??= keepScreenOn(this);
+    else this.stopWake();
+    if (this.state) {
+      const retry = this.state === 'connection' ? `<br><button data-retry>${this.t.retry}</button>` : '';
+      this.card.innerHTML = `<div class="empty" role="status">${this.t[this.state]}${retry}</div>`;
+      return;
+    }
+    const previous = this.card.querySelector('.turned');
+    const copyScroll = previous?.querySelector('.copy').scrollTop;
+    const y = this.card.querySelector('ul')?.scrollTop ?? 0;
+    const scroll = this.card.querySelector('.sheet')?.scrollTop ?? 0;
+    const days = this.card.querySelector('.days')?.scrollLeft ?? 0;
+    const active = this.shadowRoot.activeElement;
+    if (focus === undefined && active && !active.closest('.row')) {
+      const key = Object.keys(active.dataset)[0];
+      if (key) focus = `[data-${key}="${CSS.escape(active.dataset[key])}"]`;
+    }
+    this.card.innerHTML = !r ? this.browse() : this.mode === 'cook' ? this.cooking(r)
+      : this.mode === 'plan' ? this.planning(r) : this.detail(r);
+    const row = this.card.querySelector('.row');
+    if (row) {
+      row.scrollLeft = this.x;
+      row.onscroll = () => { this.x = row.scrollLeft; };
+      this.mouseDrag(row);
+      const turned = row.querySelector('.turned');
+      if (turned) {
+        this.alignDish(turned, 'instant');
+        if (previous) {
+          turned.querySelector('.copy').scrollTop = copyScroll;
+          if (previous.contains(active)) focus = active.dataset.mode
+            ? `.turned [data-mode="${active.dataset.mode}"]` : active.matches('.copy') ? '.turned .copy' : '.turned .turn';
+        }
+      }
+    }
+    const ul = this.card.querySelector('ul');
+    if (ul) ul.scrollTop = y;
+    const sheet = this.card.querySelector('.sheet');
+    if (sheet) {
+      sheet.scrollTop = scroll;
+      sheet.querySelector('.days').scrollLeft = days;
+      this.updatePlan();
+    }
+    this.swipeSteps();
+    if (focus) this.card.querySelector(focus)?.focus({ preventScroll: true });
+  }
+
+  // Touch uses native scrolling and snap. Capture the mouse only on a real drag.
+  mouseDrag(row) {
+    let from = null, left = 0, moved = false;
+    row.addEventListener('dragstart', e => e.preventDefault());
+    row.addEventListener('pointerdown', e => {
+      moved = false;
+      if (e.pointerType !== 'mouse' || e.button) return;
+      from = e.clientX; left = row.scrollLeft;
+    });
+    row.addEventListener('pointermove', e => {
+      if (from === null || !(e.buttons & 1)) return;
+      if (!moved && Math.abs(e.clientX - from) > 6) {
+        moved = true;
+        row.classList.add('drag');
+        row.setPointerCapture(e.pointerId);
+      }
+      if (moved) row.scrollLeft = left - (e.clientX - from);
+    });
+    const end = e => {
+      if (from === null) return;
+      const dx = e.clientX - from;
+      from = null;
+      if (!moved) return;
+      const width = row.firstElementChild.offsetWidth + 12;
+      const at = row.scrollLeft / width;
+      const to = dx < -40 ? Math.ceil(at) : dx > 40 ? Math.floor(at) : Math.round(at);
+      row.scrollTo({ left: to * width, behavior: motion() });
+      row.classList.remove('drag');
+    };
+    row.addEventListener('pointerup', end);
+    row.addEventListener('pointercancel', end);
+    row.addEventListener('lostpointercapture', end);
+    row.addEventListener('click', e => {
+      if (moved && e.detail) { e.stopPropagation(); moved = false; }
+    }, true);
+  }
+
+  browse() {
+    if (!this.recipes.length) return `<div class="empty">${this.t.empty}</div>`;
+    return `<div class="top">
+      <div><h2>${this.t.title}</h2><span class="dim" role="status">${this.removed ? this.t.removed : this.t.count(this.recipes.length)}</span></div>
+      <div class="nav"><button data-step="-1" aria-label="${this.t.previous}">${BACK}</button>
+      <button data-step="1" aria-label="${this.t.next}">${BACK}</button></div></div>
+      <div class="row">${this.recipes.map(r => `
+        <div class="dish ${this.turned === r.id ? 'turned' : ''}" data-dish="${esc(r.id)}"><div class="flip">
+          <button class="front" data-turn="${esc(r.id)}" style="${color(r)}" ${this.turned === r.id ? 'inert' : ''}>
+            ${photo(r)}<div class="cap"><b>${esc(r.name)}</b><span>${esc(this.meta(r))}</span></div></button>
+          <div class="rear" ${this.turned === r.id ? '' : 'inert'}>
+            <button class="turn" data-turn="" aria-label="${this.t.turn}">${CLOSE}</button>
+            <div class="copy" tabindex="0"><h2>${esc(r.name)}</h2>${r.description
+              ? `<p>${esc(r.description)}</p>` : ''}</div>
+            <button class="act main" data-open="${esc(r.id)}" data-mode="cook">${POT}${this.t.cook}</button>
+            <button class="act" data-open="${esc(r.id)}" data-mode="plan">${DATE}${this.t.plan}</button>
+            <button class="act" data-open="${esc(r.id)}" data-mode="shop">${CART}${this.t.shop}</button>
+          </div></div></div>`).join('')}</div>`;
+  }
+
+  alignDish(dish, behavior) {
+    // Limit scrolling to the carousel; scrollIntoView would also move the popup.
+    const row = dish.parentElement;
+    const left = dish.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left;
+    row.scrollTo({ left, behavior });
+  }
+
+  turn(id) {
+    const old = this.card.querySelector('.turned');
+    if (old) {
+      old.classList.remove('turned');
+      old.querySelector('.rear').inert = true;
+      old.querySelector('.front').inert = false;
+    }
+    this.turned = id || null;
+    if (!id) return old?.querySelector('.front').focus({ preventScroll: true });
+    const dish = this.card.querySelector(`[data-dish="${CSS.escape(id)}"]`);
+    dish.classList.add('turned');
+    dish.querySelector('.front').inert = true;
+    dish.querySelector('.rear').inert = false;
+    dish.querySelector('.turn').focus({ preventScroll: true });
+    this.alignDish(dish, motion());
+  }
+
+  today() {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: this._hass.config?.time_zone }).format(new Date());
+  }
+
+  dayName(value, start = this.today()) {
+    const today = new Date(start);
+    if (value === iso(today)) return this.t.today;
+    today.setUTCDate(today.getUTCDate() + 1);
+    if (value === iso(today)) return this.t.tomorrow;
+    return new Date(value).toLocaleDateString(this.lang, {
+      weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+    });
+  }
+
+  planning(r) {
+    const today = this.today();
+    const days = Array.from({ length: 14 }, (_, i) => {
+      const d = new Date(today);
+      d.setUTCDate(d.getUTCDate() + i);
+      return d;
+    });
+    return `<div class="bar"><button class="back" data-back>${BACK}${this.t.back}</button></div>
+      <div class="sheet"><h2>${esc(r.name)}</h2>${this.notice()}<h3>${this.t.day}</h3>
+      <div class="days">${days.map(d => `<button class="day" data-day="${iso(d)}" aria-label="${esc(this.dayName(iso(d), today))}">
+        <span>${d.toLocaleDateString(this.lang, { weekday: 'short', timeZone: 'UTC' })}</span><b>${d.getUTCDate()}</b></button>`).join('')}</div>
+      <label class="other">${this.t.other}<input type="date" data-date required min="${today}" max="9999-12-31" value="${esc(this.plan.date)}"></label>
+      <h3>${this.t.meal}</h3>
+      <div class="slots">${SLOTS.map(s => `<button data-slot="${s}">${this.t.slots[s]}</button>`).join('')}</div></div>
+      <div class="confirm"><button class="add" data-plan></button>
+      <div class="msg" role="status"></div></div>`;
+  }
+
+  selectPlan(change) {
+    const p = this.plan;
+    if (p.busy) return;
+    Object.assign(p, change, { error: '' });
+    const input = this.card.querySelector('[data-date]');
+    if (change.date && input.value !== change.date) input.value = change.date;
+    this.updatePlan();
+  }
+
+  // Keep the native date picker, focus and both scroll positions intact.
+  updatePlan() {
+    const p = this.plan;
+    const input = this.card.querySelector('[data-date]');
+    input.disabled = p.busy;
+    input.min = this.today();
+    for (const button of this.card.querySelectorAll('[data-day],[data-slot]')) {
+      const { day, slot } = button.dataset;
+      button.disabled = p.busy;
+      button.setAttribute('aria-pressed', day ? day === p.date : slot === p.slot);
+    }
+    const saved = p.saved?.date === p.date && p.saved?.slot === p.slot;
+    const save = this.card.querySelector('[data-plan]');
+    save.disabled = p.busy || saved || !input.validity.valid;
+    save.textContent = p.busy ? this.t.saving : this.t.save;
+    const msg = this.card.querySelector('.msg');
+    msg.classList.toggle('error', !!p.error);
+    msg.textContent = saved ? (p.saved.refreshed === false ? this.t.refresh
+      : this.t.planned(this.dayName(p.date), this.t.slots[p.slot])) : p.error || '';
+  }
+
+  async savePlan(recipe) {
+    const p = this.plan;
+    this.updatePlan();
+    if (this.card.querySelector('[data-plan]').disabled) return;
+    const { date, slot } = p;
+    p.busy = true;
+    p.error = '';
+    this.updatePlan();
+    try {
+      const response = await this._hass.callWS({
+        type: 'norish/recipes/plan', entity_id: this.target,
+        recipe_id: recipe.id, revision: recipe.revision, date, slot,
+      });
+      p.saved = { date, slot, refreshed: response?.refreshed };
+    } catch (error) {
+      p.error = ['invalid_target', 'invalid_plan', 'stale_recipe'].includes(error?.code)
+        ? this.t[error.code] : this.t.planFailure;
+    } finally {
+      p.busy = false;
+      if (this.plan === p && this.mode === 'plan' && this.open === recipe.id && !this.state) this.updatePlan();
+    }
+  }
+
+  notice() {
+    return this.changed ? `<div class="notice" role="status">${this.t.changed}</div>` : '';
+  }
+
+  cooking(r) {
+    const steps = r.steps || [], n = this.at, step = steps[n];
+    const bar = `<div class="bar cookbar"><button class="back" data-back>${BACK}${this.t.exit}</button>
+      <button class="link" data-needs>${this.needs ? this.t.toStep : this.t.needs}</button></div>${this.notice()}`;
+    const progress = steps.length ? `<div class="steps" style="--count:${steps.length}" aria-hidden="true">
+      ${steps.map((_, i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>` : '';
+    if (this.needs) return `${bar}${progress}<ul class="need" tabindex="0">
+      ${r.ingredients.map(line => line.heading ? `<li class="sec">${esc(line.heading)}</li>`
+        : `<li class="ing"><span>${esc(line.name)}</span><span class="amt">${esc(line.quantity)}</span></li>`).join('')}</ul>`;
+    if (!step) return `${bar}<div class="empty" role="status">${this.t.noSteps}</div>`;
+    return `${bar}${progress}<div class="step" tabindex="0" aria-live="polite"><span class="dim">${this.t.step(n + 1, steps.length)}</span>${
+      step.heading ? `<h3>${esc(step.heading)}</h3>` : ''}<p>${esc(step.text)}</p></div>
+      <div class="walk"><button data-walk="-1" ${n ? '' : 'disabled'}>${this.t.prev}</button>
+      <button class="next" data-walk="1">${n + 1 < steps.length ? this.t.nextStep : this.t.done}</button></div>`;
+  }
+
+  swipeSteps() {
+    const el = this.card.querySelector('.step');
+    if (!el) return;
+    let from;
+    el.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      from = e;
+      el.setPointerCapture(e.pointerId);
+    });
+    // A horizontal fling can swallow the next tap in Chromium. Only consume
+    // horizontal motion; long instructions still scroll vertically as usual.
+    el.addEventListener('touchmove', e => {
+      if (!from || !e.cancelable || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = Math.abs(touch.clientX - from.clientX);
+      if (dx > 6 && dx > 2 * Math.abs(touch.clientY - from.clientY)) e.preventDefault();
+    }, { passive: false });
+    el.addEventListener('pointercancel', () => { from = null; });
+    el.addEventListener('pointerup', e => {
+      if (e.pointerId !== from?.pointerId) return;
+      const dx = e.clientX - from.clientX, dy = e.clientY - from.clientY;
+      from = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) this.walk(dx < 0 ? 1 : -1, true);
+    });
+  }
+
+  walk(by, swipe = false) {
+    const last = this.recipes.find(x => x.id === this.open).steps.length - 1;
+    // A swipe never ends cooking; only the button does.
+    if (this.at + by > last) return swipe ? undefined : this.leave();
+    if (this.at + by < 0) return;
+    this.at += by;
+    this.changed = false;
+    this.draw(swipe ? null : by > 0 || !this.at ? '.next' : '[data-walk="-1"]');
+  }
+
+  leave() {
+    const mode = this.mode;
+    this.open = this.mode = null;
+    this.draw(`.turned [data-mode="${mode}"]`);
+  }
+
+  detail(r) {
+    if (!this.excluded.has(r.id)) {
+      this.excluded.set(r.id, { revision: r.revision, off: new Set(), msg: '' });
+    }
+    const choice = this.excluded.get(r.id);
+    const n = r.ingredients.filter((line, i) => !line.heading && !choice.off.has(i)).length;
+    return `<div class="bar"><button class="back" data-back>${BACK}${this.t.back}</button></div>
+      <div class="open"><div class="photo" style="${color(r)}">${photo(r)}</div>
+      <div class="body"><h2 title="${esc(r.name)}">${esc(r.name)}</h2><span class="dim">${esc(this.meta(r))}</span>
+      <div class="pick"><span>${this.t.select}</span>
+        <button data-all>${n ? this.t.none : this.t.all}</button></div>
+      <ul>${r.ingredients.map((line, i) => line.heading
+        ? `<li class="sec">${esc(line.heading)}</li>`
+        : `<li><button class="ing" role="checkbox" aria-checked="${!choice.off.has(i)}" data-i="${i}">
+          <span class="box">${TICK}</span><span class="n">${esc(line.name)}</span>
+          <span class="amt">${esc(line.quantity)}</span></button></li>`).join('')}</ul>
+      <button class="add" data-add ${n && !choice.busy ? '' : 'disabled'}>
+        ${choice.busy ? this.t.busy : n ? this.t.add(n) : this.t.zero}</button>
+      <div class="msg ${choice.error ? 'error' : ''}" role="status">${esc(choice.msg || (this.changed ? this.t.stale_recipe : ''))}</div></div></div>`;
+  }
+
+  async handleClick(button) {
+    if (!button || button.disabled) return;
+    const d = button.dataset;
+    if ('retry' in d) return this.subscribe();
+    if (d.step) {
+      const row = this.card.querySelector('.row');
+      row.scrollBy({ left: d.step * (row.firstElementChild.offsetWidth + 12), behavior: motion() });
+      return;
+    }
+    if ('turn' in d) return this.turn(d.turn);
+    if (d.open) {
+      this.open = d.open;
+      this.mode = d.mode;
+      this.changed = false;
+      if (d.mode === 'cook') {
+        this.at = 0;
+        this.needs = false;
+      }
+      if (d.mode === 'plan') {
+        const previous = this.plans.get(d.open);
+        const today = this.today();
+        if (!previous || (!previous.busy && previous.date < today)) {
+          this.plans.set(d.open, { date: today, slot: 'Dinner', busy: false });
+        }
+        this.plan = this.plans.get(d.open);
+      }
+      return this.draw('.back');
+    }
+    if ('back' in d) return this.leave();
+    if ('needs' in d) {
+      if (!this.needs) this.stepScroll = this.card.querySelector('.step')?.scrollTop ?? 0;
+      this.needs = !this.needs;
+      this.draw('[data-needs]');
+      const step = this.card.querySelector('.step');
+      if (step) step.scrollTop = this.stepScroll;
+      return;
+    }
+    if (d.walk) return this.walk(+d.walk);
+    const recipe = this.recipes.find(x => x.id === this.open);
+    if (d.day || d.slot) return this.selectPlan(d.day ? { date: d.day } : { slot: d.slot });
+    if ('plan' in d) return this.savePlan(recipe);
+    const choice = this.excluded.get(this.open);
+    if (!recipe || !choice || choice.busy) return;
+    const all = recipe.ingredients.map((line, i) => i).filter(i => !recipe.ingredients[i].heading);
+    const { off } = choice;
+    this.changed = false;
+    choice.msg = '';
+    choice.error = false;
+    if ('i' in d) {
+      const i = Number(d.i);
+      if (off.has(i)) off.delete(i); else off.add(i);
+      return this.draw(`[data-i="${i}"]`);
+    }
+    if ('all' in d) {
+      if (all.some(i => !off.has(i))) all.forEach(i => off.add(i)); else off.clear();
+      return this.draw('[data-all]');
+    }
+    if (!('add' in d)) return;
+    const indices = all.filter(i => !off.has(i));
+    choice.busy = true;
+    this.draw();
+    try {
+      await this._hass.callWS({
+        type: 'norish/recipes/add', entity_id: this.target,
+        recipe_id: recipe.id, revision: recipe.revision, indices,
+      });
+      indices.forEach(i => off.add(i));
+      choice.msg = this.t.added(indices.length);
+    } catch (error) {
+      choice.error = true;
+      choice.msg = ['invalid_target', 'stale_recipe'].includes(error?.code)
+        ? this.t[error.code] : this.t.failure;
+    } finally {
+      choice.busy = false;
+      if (this.mode === 'shop' && this.open === recipe.id && this.excluded.get(recipe.id) === choice) this.draw();
+    }
+  }
+}
+
+class NorishRecipesEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.shadowRoot.addEventListener('change', ({ target }) => {
+      if (!target.reportValidity()) return;
+      const config = { ...this.config };
+      if (target.value === '') delete config[target.name];
+      else config[target.name] = target.name === 'height' ? target.valueAsNumber : target.value;
+      this.config = config;
+      this.dispatchEvent(new CustomEvent('config-changed', {
+        detail: { config }, bubbles: true, composed: true,
+      }));
+    });
+  }
+
+  setConfig(config) { this.config = config; this.draw(); }
+  set hass(value) {
+    const changed = !this._hass || this._hass.entities !== value.entities ||
+      language(this._hass) !== language(value);
+    this._hass = value;
+    if (changed) this.draw();
+  }
+
+  draw() {
+    if (!this.config || !this._hass) return;
+    const t = messages[language(this._hass)];
+    const { entities, states } = this._hass;
+    const targets = Object.keys(entities || {}).filter(id =>
+      id.startsWith('todo.') && entities[id].platform === 'norish');
+    if (this.config.list && !targets.includes(this.config.list)) targets.push(this.config.list);
+    this.shadowRoot.innerHTML = `<style>
+      label{display:grid;gap:6px;margin:12px 0}
+      input,select{min-width:0;padding:12px;font:inherit;color:var(--primary-text-color);
+        background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px}
+    </style>
+    <label>${t.list}<select name="list"><option value="">${t.automatic}</option>
+      ${targets.map(id => `<option value="${esc(id)}">${esc(states[id]?.attributes.friendly_name || id)}</option>`).join('')}
+    </select></label>
+    <label>${t.height}<input type="number" min="400" name="height" placeholder="560"></label>`;
+    this.shadowRoot.querySelector('select').value = this.config.list || '';
+    this.shadowRoot.querySelector('input').value = this.config.height ?? 560;
+  }
+}
+
+if (!customElements.get('norish-recipes-card')) {
+  customElements.define('norish-recipes-editor', NorishRecipesEditor);
+  customElements.define('norish-recipes-card', NorishRecipesCard);
+  (window.customCards ||= []).push({
+    type: 'norish-recipes-card', name: 'Norish – ' + messages[language()].title,
+    description: messages[language()].description, preview: true,
+  });
+}

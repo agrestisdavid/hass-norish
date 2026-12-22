@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Offline recipe card fixture</title>
+<style>
+:root { --bg:#e9edf0; --card-background-color:#fff; --secondary-background-color:#eef2f4; color-scheme:light; --primary-text-color:#1c2226; --secondary-text-color:#5b666d; --divider-color:#dbe1e5; --primary-color:#0277b5; --text-primary-color:#fff; --error-color:#a22; }
+:root.dark { --bg:#15191c; --card-background-color:#20262a; --secondary-background-color:#2d353a; color-scheme:dark; --primary-text-color:#e8edf0; --secondary-text-color:#a3afb6; --divider-color:#364047; --primary-color:#4fb7ea; --text-primary-color:#06202d; --error-color:#ff8c82; }
+body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-color); font-family:Roboto,"Segoe UI",system-ui,sans-serif; }
+</style>
+<body>
+<script src="../custom_components/norish/www/norish-recipes-card.js"></script>
+<script>
+  const dishes = ['Spinatcurry mit roten Linsen', 'Beerenpfannkuchen', 'Zitronenlachs aus dem Ofen', 'Pasta mit Gemüse', 'Suppe <b>mit Kräutern</b>'];
+  const recipes = dishes.map((name, i) => ({
+    id: 'dish' + i, revision: '1:today', name, min: 30 + 5*i, servings: 2,
+    img: location.search.includes('photos') && i < 4 ? '/local/norish_images/' + i + '.jpg' : null,
+    color: ['#9b512e', '#687da0', '#6e472f', '#7d6924', '#33735a'][i],
+    description: i === 0 ? 'Ein mildes Curry mit Kokosmilch und frischer Limette. Dazu passen Basmatireis und warmes Fladenbrot.' : '',
+    steps: i === 0 ? [
+      {text:'Die Linsen in einem Sieb abspülen und abtropfen lassen.', heading:''},
+      {text:'Schalotten und Ingwer fein würfeln. In etwas Öl glasig dünsten und den Kreuzkümmel kurz mitrösten.', heading:'Für die Currysauce'},
+      {text:'Linsen und Kokosmilch hinzufügen, weich kochen und den Spinat unterheben.', heading:'Für die Currysauce'},
+      {text:'Mit Limette, Salz und Pfeffer abschmecken.', heading:'Zum Servieren'},
+    ] : [],
+    ingredients: [
+      {name:'Rote Linsen',quantity:'180 g'}, {name:'Blattspinat',quantity:'300 g'},
+      {name:'Schalotten',quantity:'2'}, {heading:'Für die Currysauce'},
+      {name:'Kokosmilch',quantity:'250 ml'}, {name:'Kreuzkümmel',quantity:'1 TL'},
+      {name:'Chiliflocken',quantity:'1 Prise'}, {name:'Ingwer',quantity:'15 g'},
+      {name:'Limette',quantity:'1'}, {name:'Salz & Pfeffer',quantity:''},
+    ],
+  }));
+  const fixture = window.fixture = {
+    calls: [], subscriptions: [], stops: 0, reject: true, recipes,
+    send(items = recipes, status = 'ready') {
+      this.publish({recipes: structuredClone(items), status, entity_id: 'todo.renamed'});
+    },
+    hass: {
+      language: 'de',
+      entities: {'todo.renamed': {platform:'norish'}, 'todo.plain': {platform:'local_todo'}},
+      states: {'todo.renamed': {attributes:{friendly_name:'Market & pantry'}}},
+      connection: {async subscribeMessage(callback, message) {
+        fixture.subscriptions.push(message);
+        fixture.publish = callback;
+        fixture.send();
+        return () => { fixture.stops++; };
+      }},
+      async callWS(message) {
+        fixture.calls.push(message);
+        if (fixture.pause) await new Promise(resolve => { fixture.finish = resolve; });
+        if (fixture.reject) throw {code:message.type.endsWith('/plan') ? 'plan_failed' : 'add_failed'};
+        return {refreshed: !fixture.refreshFailed};
+      },
+    },
+  };
+  const card = window.card = document.createElement('norish-recipes-card');
+  card.setConfig({type:'custom:norish-recipes-card'});
+  card.hass = fixture.hass;
+  const popup = document.createElement('div');
+  popup.className = 'bubble-pop-up is-popup-opened';
+  const shadow = popup.attachShadow({mode:'open'});
+  if (location.search.includes('popup')) {
+    shadow.append(card);
+    document.body.append(popup);
+  } else document.body.append(card);
+
+  // Simulate the lock API without keeping the test machine awake.
+  const wake = window.wake = {
+    requests: 0, releases: 0,
+    async request(type) {
+      if (type !== 'screen') throw new Error('Invalid lock type');
+      this.requests++;
+      if (this.deny) throw new DOMException('Denied', 'NotAllowedError');
+      if (this.pause) await new Promise(resolve => { this.finish = resolve; });
+      const sentinel = new EventTarget();
+      sentinel.release = async () => {
+        this.releases++;
+        sentinel.dispatchEvent(new Event('release'));
+      };
+      return sentinel;
+    },
+    hide(hidden) {
+      Object.defineProperty(document, 'hidden', {value:hidden, configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+  };
+  Object.defineProperty(navigator, 'wakeLock', {value:wake, configurable:true});
+</script>
+</body>
+</html>

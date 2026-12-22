@@ -41,9 +41,26 @@ A full-featured Home Assistant integration for [Norish](https://github.com/noris
 ### 🛒 Shopping List
 - Native Home Assistant To-do lists — **one list per Norish store** plus one for unsorted items
 - Displays items with quantity and unit
-- **Add, rename, check off and delete** items — every change is sent to Norish immediately
-- Norish parses amount and unit from the text, e.g. `2 kg flour`
+- **Add, rename, check off, reorder and delete** items — every change is sent to Norish immediately
 - Works with voice assistants ("Add milk to Norish Unsorted")
+
+### Recipe card (this fork)
+
+Add **Norish – Recipes** from the dashboard card picker. The German/English card loads automatically — no build or manual dashboard resource. Swipe or drag through dishes, then tap a photo to flip it over and read the description.
+
+- **Cook now:** Swipe through the steps or use Back/Next. Open Ingredients without losing your place. On supported HTTPS pages the card requests a screen wake lock while cooking and visible.
+- **Cook later:** Pick today or a future date and a meal slot. The card adds the recipe to the Norish calendar and refreshes Home Assistant. If confirmation fails, check Norish before trying again; the card never retries the write automatically.
+- **To shopping list:** Select ingredients. One request adds them with their original amounts and units. If it fails, the selection stays checked.
+
+Planning and shopping both require read and control permissions on the selected Norish to-do list.
+
+```yaml
+type: custom:norish-recipes-card
+height: 560          # optional, fixed pixels, minimum 400
+# list: todo.market  # optional, an existing Norish to-do entity
+```
+
+Both options are available in the visual editor. Omit `list` to follow the unsorted list even after an entity rename. Recipes arrive via a WebSocket subscription, not sensor attributes. Photos use the existing `www/norish_images` cache; as with other `/local/` files, anyone with the image URL can view it.
 
 ### 📷 Camera Entities
 - One camera entity per meal type (Breakfast, Lunch, Dinner, Snack)
@@ -80,9 +97,11 @@ A full-featured Home Assistant integration for [Norish](https://github.com/noris
 1. Open **HACS** in Home Assistant
 2. Go to **Integrations**
 3. Click the **⋮ menu** (top right) → **Custom repositories**
-4. Add: `https://github.com/Caps3n/hass-norish` → Category: `Integration`
+4. Add: `https://github.com/agrestisdavid/hass-norish` → Category: `Integration`
 5. Search for **"Norish"** and click **Install**
 6. Restart Home Assistant
+
+> The upstream links install Caps3n's original integration, not the fork-only features. To switch from v1.8.0, back up the original folder, replace `config/custom_components/norish/` with this fork's `custom_components/norish/` (including `www/`), restart Home Assistant and reload the dashboard. Keep the existing integration entry and avoid overwriting the fork with an upstream HACS update.
 
 ### Option 2: Manual
 
@@ -106,12 +125,7 @@ A full-featured Home Assistant integration for [Norish](https://github.com/noris
 
 **Settings → Devices & Services → Norish → Configure** lets you change the **poll interval** (1, 5, 10, 15, 30 or 60 minutes, default 15).
 
-| Poll interval | Requests per day (approx.) | Within the Norish rate limit? |
-|---|---|---|
-| 1 minute | ~1,400 | ❌ hits the limit — use only if you really need it |
-| 5 minutes | ~290 | ✅ |
-| 15 minutes (default) | ~100 | ✅ |
-| 30 / 60 minutes | ~50 / ~25 | ✅ |
+The default 15-minute interval uses four base requests per hour; one-minute polling uses 60. Allow extra requests for more pages, new recipes and photos, the daily store refresh, shopping actions and any other clients sharing the key.
 
 ### Optional: automatic API key renewal
 
@@ -191,6 +205,9 @@ New stores created in Norish appear automatically. Supported actions:
 | Rename item | updates the text (amount and unit are re-parsed) |
 | Check / uncheck | marks the item done / not done |
 | Delete item | removes the item |
+| Move item | saves the order within this list without changing store preferences |
+
+New items appear at the top in submission order. Norish may merge matching items or use a saved store preference for unassigned ingredients. If another user has changed an item, the integration refreshes the list and reports a conflict. Check the refreshed order before trying again.
 
 ```yaml
 # Example: add an item from an automation or script
@@ -349,25 +366,17 @@ sensor.norish_week_planner:
 
 ## 🔐 How the integration protects your API key
 
-Norish limits every API key to **500 requests per hour** (Better Auth rate limit). The catch: the counter is only reset after **more than one hour without any request**. A Home Assistant integration that polls every few minutes never leaves such a gap, so the counter keeps growing until the key is blocked — Norish then answers `401 Unauthorized`, exactly as if the key were invalid. Before v1.8.0 this showed up as a "Reconfigure" notification after roughly one to three days.
+Current Norish versions count API requests in fixed windows (default: **500 per hour**). Polling runs at the configured interval around the clock, including immediately after restart. Calendar, groceries and the first 100 recipe summaries share a single request.
 
-Since v1.8.0 the integration prevents this:
-
-1. **One request per poll** — calendar and shopping list are fetched together in a single batched request. Recipe details, images and the store list are cached and only fetched when something changes (store list at most once a day).
-2. **Nightly quiet window, 03:00–04:05 (local time)** — no polling at all. This gap of more than an hour resets the counter every night. Your entities keep showing the last data; changes you make (e.g. checking off an item) are still sent.
-3. **65-minute pause instead of "Reconfigure"** — if Norish still rejects the key (3 failed polls in a row and a direct check also fails), all requests pause for 65 minutes so the limit can reset. Entities keep their last data.
-4. **"Reconfigure" only for a really invalid key** — if the key is still rejected after that pause, Home Assistant asks you for a new key.
-
-The log shows each step (`Norish: API key rejected – most likely the Norish rate limit … Pausing all requests for 65 minutes`).
+- **429:** The integration respects Norish's `Retry-After` delay in seconds. Without a valid delay it uses the usual retry backoff.
+- **401:** If repeated failures and a direct check reject the key, polling pauses for 65 minutes before the integration considers reauthentication. Older Norish versions with a sliding request counter may need a longer polling interval.
 
 ---
 
 ## 🔧 Troubleshooting
 
 **"Reconfigure" / "API key expired" although the key is valid**
-- Norish rate-limits every API key (500 requests per hour) and only resets the counter after **more than one hour without any request**. Continuous polling used to exhaust the key after ~1 day, and Norish then answers `401` — indistinguishable from an expired key.
-- Since v1.8.0 the integration handles this automatically: one batched request per poll, a nightly no-polling window (03:00–04:05 local time) that resets the counter, and a 65-minute pause if the key is rejected anyway. "Reconfigure" only appears if the key is **still** rejected after that pause.
-- Recommended poll interval: 5 minutes or longer. At 1 minute the integration uses more than 500 requests per day.
+- If requests exceed the server limit, use a longer polling interval. Updates resume automatically after the cooldown.
 - If the key really expired or was deleted: **Settings → Devices & Services → Norish → ⋮ → Reconfigure** and enter a new key from Norish settings under **API Keys**.
 - Details: [How the integration protects your API key](#-how-the-integration-protects-your-api-key).
 
@@ -409,7 +418,7 @@ logger:
 
 ## 🆕 What's New in v1.8.0
 
-- **Fixed: "API key expired" after ~24 hours** — the real cause is Norish's rate limit, which only resets after an hour without requests. The integration now batches calendar + groceries into one request, pauses polling nightly (03:00–04:05) so the counter resets, and waits 65 minutes before asking you to reconfigure.
+- **Improved rate-limit handling** — batched calendar and grocery requests and a 65-minute cooldown for repeated key rejections.
 - **Fixed: checking off / deleting shopping items** — Norish changed these API calls (they now require the item version); both work again.
 - **New: add and rename shopping items from Home Assistant** — e.g. via voice assistant: "add 2 kg flour to Norish Unsorted".
 - **New: calories and servings** — from Norish's nutrition calculation (Norish v0.25), as sensor attributes (`calories`, `servings`) and in calendar event descriptions.

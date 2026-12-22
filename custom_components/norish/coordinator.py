@@ -1,70 +1,8 @@
-"""Coordinator for the Norish API.
+"""Batched Norish polling, incremental recipe sync and checked mutations.
 
-v1.8.0 – Rate-limit aware polling + Norish v0.25 API changes.
-- Root cause of the "API key expired" banner after ~24 h: Norish API keys are
-  rate-limited (500 requests per 1 h window) and the counter only resets after
-  more than one hour WITHOUT any request. Continuous polling therefore exhausts
-  the key and Norish answers 401 although the key itself is still valid.
-  * calendar.listItems + groceries.list are now fetched in ONE batched tRPC
-    request (the key is verified once per HTTP request → half the usage).
-  * Nightly quiet window (03:00–04:05 local): no polling, so the counter resets
-    every night.
-  * A 401 burst that survives direct validation now triggers a 65-minute
-    cooldown first. Only if the key is still rejected after the cooldown is
-    ConfigEntryAuthFailed raised.
-- groceries.toggle / groceries.delete now take ``groceries: [{id, version}]``
-  (Norish changed the input from ``groceryIds``) – fixes check/delete in HA.
-- New: groceries.create and groceries.update (add / rename items from HA).
-- Recipe images fall back to ``recipeImage`` returned by calendar.listItems.
-
-v1.7.0 – Calendar notes support.
-- Calendar items can now carry a free-text ``note`` field (e.g. "Going out for dinner").
-- Notes are surfaced in the CalendarEvent summary (when no recipe is planned) and
-  in the event description so they are visible in all HA calendar views.
-
-v1.6.13 – Transient-401 resilience: direct key validation before auth-failed.
-- When MAX_AUTH_FAILURES consecutive 401s occur (and auto-renewal is not
-  possible or fails), the coordinator now performs a direct key-validation
-  request before raising ConfigEntryAuthFailed.
-  * If the validation succeeds → the 401s were transient (e.g. Norish server
-    restarted briefly) → consecutive-auth counter is reset and the coordinator
-    continues polling normally.
-  * If the validation also returns 401 → the key is truly expired →
-    ConfigEntryAuthFailed is raised as before.
-  * If the validation hits a network error → the server is temporarily
-    unreachable → UpdateFailed is raised so HA retries later.
-
-v1.6.9 – Automatic API key renewal using stored Norish credentials.
-- When the API key is exhausted (requestCount >= rateLimitMax with no refill),
-  Norish returns 401 after ~2-3 days of HA polling.
-- If email + password are stored in the config entry, the coordinator silently
-  renews the key instead of requiring manual reconfiguration:
-    1. POST /api/auth/sign-in/email  → obtain a session token
-    2. POST /api/auth/api-key/create → create a new key named "HomeAssistant"
-    3. Update config_entry.data and resume polling without interruption
-- Without credentials the existing behaviour is preserved (Reconfigure
-  notification after MAX_AUTH_FAILURES consecutive 401s).
-
-v1.6.8 – Exponential reconnect backoff.
-- After any failure (401, timeout, connection error) the update_interval is
-  temporarily increased so HA waits longer before the next retry:
-    1st failure  → 60 s
-    2nd failure  → 5 min
-    3rd+ failure → 10 min  (until MAX_AUTH_FAILURES → ConfigEntryAuthFailed)
-- On the first successful response the interval resets to the user-configured
-  value automatically.
-
-v1.6.7 – Increased request timeout + transient-401 resilience.
-- Request timeout raised from 10 s to 30 s to handle slow Norish API responses
-  without false-positive "timeout after 3 attempts" errors in the HA log.
-- All v1.6.6 features retained:
-  * Consecutive-401 counter: ConfigEntryAuthFailed is only raised after
-    MAX_AUTH_FAILURES (3) consecutive 401s; a single transient 401 is retried.
-  * Poll interval user-configurable via the Options flow (1/5/10/15/30/60 min)
-  * Store list cached in memory, refreshed every 24 hours
-  * Recipe details cached until the calendar recipe-ID set changes
-  * HTTP 429 raises UpdateFailed (retried next interval, not permanent failure)
+Respect the server's 429 Retry-After delay and retain the legacy 401 cooldown.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -74,28 +12,26 @@ import logging
 import os
 import urllib.parse
 import uuid
-from datetime import date, datetime, time, timedelta
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 from typing import Any, NoReturn
 
 import aiohttp
-
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from yarl import URL
 
 from .const import (
-    CONF_NORISH_EMAIL,
-    CONF_NORISH_PASSWORD,
     CONF_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
-    QUIET_WINDOW_END,
-    QUIET_WINDOW_START,
     RATE_LIMIT_COOLDOWN_SECONDS,
 )
+from .recipes import Ingredient, Recipe, prepare_recipe, revision
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,17 +89,19 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._image_cache_path = os.path.join(
             hass.config.config_dir, IMAGE_CACHE_DIR
         )
-        os.makedirs(self._image_cache_path, exist_ok=True)
 
         # --- Caches to avoid redundant API calls ---
         # Store cache: fetch once, refresh every STORE_REFRESH_HOURS
         self._cached_stores: dict[str, str] = {}
         self._stores_last_fetched: datetime | None = None
 
-        # Recipe cache: { recipe_id: recipe_dict }
-        # Only invalidated when the set of recipe IDs in the calendar changes.
-        self._cached_recipes: dict[str, Any] = {}
-        self._cached_recipe_ids: frozenset[str] = frozenset()
+        # Separate from HA state: only the card sees the full ingredient lists.
+        self.recipes: dict[str, Recipe] = {}
+        # An empty dict alone cannot distinguish startup, failure and a confirmed
+        # empty catalog. If we have any cached recipes they remain usable.
+        self._empty_recipe_status = "loading"
+        # Pending downloads survive a timeout/429 without fetching details again.
+        self._pending_images: set[str] = set()
 
         # Consecutive 401 counter.  Resets to 0 on any successful request.
         # ConfigEntryAuthFailed is only raised once this reaches MAX_AUTH_FAILURES.
@@ -175,14 +113,17 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Remember the user-configured interval so we can restore it after backoff.
         self._normal_update_interval = timedelta(seconds=poll_interval)
 
-        # Rate-limit cooldown (v1.8.0): set when a 401 burst survives direct
-        # validation. While active, no requests are sent so the key's rate-limit
-        # window can reset. _cooldown_used stays True until the next success, so
-        # a key that is still rejected after the cooldown triggers re-auth.
+        # A server-requested pause must not count as a failed 401 recheck.
         self._cooldown_until: datetime | None = None
         self._cooldown_used: bool = False
         # Set while refreshing right after a user action (see mutations).
         self._force_refresh: bool = False
+        self._planning: set[tuple[str, str, str]] = set()
+
+    @property
+    def recipe_status(self) -> str:
+        """Return the card's loading state without exposing it through HA entities."""
+        return "ready" if self.recipes else self._empty_recipe_status
 
     def _get_headers(self) -> dict[str, str]:
         """Return headers for authenticated API requests."""
@@ -192,7 +133,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "Accept": "application/json",
         }
 
-    async def _async_validate_key(self) -> bool | None:
+    async def async_validate_key(self) -> bool | None:
         """Perform a direct API-key validation request.
 
         Returns:
@@ -209,12 +150,12 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async with session.get(
                 url,
                 headers=self._get_headers(),
+                allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
-                if resp.status == 401:
-                    return False
-                return True
-        except (aiohttp.ClientError, asyncio.TimeoutError):
+                self.check_rate_limit(resp)
+                return None if resp.status >= 500 else resp.status != 401
+        except (TimeoutError, aiohttp.ClientError):
             return None
 
     def _apply_reconnect_backoff(self) -> None:
@@ -224,11 +165,13 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         On success (failures == 0) the normal interval is restored.
         On failure the interval is increased exponentially so HA waits longer
         before the next retry, reducing wasted API requests against a dead key.
-        A running rate-limit cooldown always takes precedence.
+        A server delay can extend the backoff, never shorten it.
         """
+        idx = min(max(self._consecutive_failures - 1, 0), len(RECONNECT_BACKOFF_SECONDS) - 1)
+        backoff = RECONNECT_BACKOFF_SECONDS[idx]
         if self._cooldown_active():
             remaining = self._cooldown_until - dt_util.utcnow()  # type: ignore[operator]
-            self.update_interval = max(remaining, timedelta(seconds=60))
+            self.update_interval = max(remaining, timedelta(seconds=backoff))
             return
 
         if self._consecutive_failures <= 0:
@@ -240,8 +183,6 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.update_interval = self._normal_update_interval
             return
 
-        idx = min(self._consecutive_failures - 1, len(RECONNECT_BACKOFF_SECONDS) - 1)
-        backoff = RECONNECT_BACKOFF_SECONDS[idx]
         new_interval = timedelta(seconds=backoff)
         if self.update_interval != new_interval:
             _LOGGER.warning(
@@ -368,7 +309,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except aiohttp.ClientError as err:
             _LOGGER.warning("Norish: API key renewal network error: %s", err)
             return False
-        except asyncio.TimeoutError:
+        except TimeoutError:
             _LOGGER.warning("Norish: API key renewal timed out")
             return False
         except Exception as err:  # noqa: BLE001
@@ -378,7 +319,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._renewal_in_progress = False
 
     # ------------------------------------------------------------------
-    # Rate-limit helpers (v1.8.0)
+    # Rate-limit helpers
     # ------------------------------------------------------------------
 
     def _cooldown_active(self) -> bool:
@@ -388,16 +329,26 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and dt_util.utcnow() < self._cooldown_until
         )
 
-    @staticmethod
-    def _in_quiet_window() -> bool:
-        """Return True during the nightly no-polling window (local time)."""
-        now = dt_util.now().time()
-        return time(*QUIET_WINDOW_START) <= now < time(*QUIET_WINDOW_END)
+    def check_rate_limit(self, response: aiohttp.ClientResponse) -> None:
+        """Share Norish's 429 delay across polls, user actions and image requests."""
+        if response.status != 429:
+            return
+        try:
+            delay = int(response.headers.get("Retry-After", ""))
+            if delay > 0:
+                until = dt_util.utcnow() + timedelta(seconds=delay)
+                if self._cooldown_until is None or until > self._cooldown_until:
+                    self._cooldown_until = until
+                self._apply_reconnect_backoff()
+        except (ValueError, OverflowError):
+            # Missing or malformed header: let the normal retry policy apply.
+            pass
+        raise UpdateFailed("Norish API rate limit reached (429)")
 
     async def _handle_unauthorized(self, context: str) -> NoReturn:
         """Decide how to react to a 401 from Norish. Always raises.
 
-        Norish answers 401 both for an invalid key and for a rate-limited key,
+        Older servers can answer 401 for both invalid and rate-limited keys,
         so a 401 alone never proves the key is dead:
           1. Fewer than MAX_AUTH_FAILURES in a row → transient, retry later.
           2. Stored credentials → renew the key silently.
@@ -420,7 +371,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if await self._async_renew_api_key():
             raise UpdateFailed(f"Norish: API key renewed, retrying {context}")
 
-        key_valid = await self._async_validate_key()
+        key_valid = await self.async_validate_key()
         if key_valid is True:
             _LOGGER.warning(
                 "Norish: 401 burst but direct validation succeeded – "
@@ -440,8 +391,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 seconds=RATE_LIMIT_COOLDOWN_SECONDS
             )
             _LOGGER.warning(
-                "Norish: API key rejected – most likely the Norish rate limit "
-                "(500 requests/hour, resets only after 1 h without requests). "
+                "Norish: repeated API key rejection, possibly a legacy rate limit. "
                 "Pausing all requests for %d minutes before re-checking.",
                 RATE_LIMIT_COOLDOWN_SECONDS // 60,
             )
@@ -476,7 +426,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return default
             return element.get("result", {}).get("data", {}).get("json", default)
-        except (KeyError, AttributeError, IndexError) as err:
+        except (KeyError, AttributeError, IndexError, TypeError) as err:
             _LOGGER.warning("Failed to extract tRPC result: %s", err)
             return default
 
@@ -513,23 +463,13 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with session.get(
                     url,
                     headers=headers,
+                    allow_redirects=False,
                     timeout=aiohttp.ClientTimeout(total=30),
                 ) as resp:
                     if resp.status == 401:
                         await self._handle_unauthorized(procedures)
 
-                    if resp.status == 429:
-                        # Rate-limited: tell HA to wait until next poll interval.
-                        retry_after = resp.headers.get("Retry-After", "unknown")
-                        _LOGGER.warning(
-                            "Norish: rate-limited (429) for %s – retry-after: %s. "
-                            "Will retry on next poll interval.",
-                            procedures, retry_after,
-                        )
-                        raise UpdateFailed(
-                            f"Norish API rate limit reached for {procedures} "
-                            f"(Retry-After: {retry_after})"
-                        )
+                    self.check_rate_limit(resp)
 
                     if resp.status == 404:
                         _LOGGER.error(
@@ -570,7 +510,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except (ConfigEntryAuthFailed, UpdateFailed):
                 raise  # Never swallow auth failures or explicit rate-limit errors
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 if attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAY_BASE * (2 ** attempt)
                     _LOGGER.warning(
@@ -636,18 +576,15 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         try:
             async with session.post(
-                url, headers=headers, data=body,
+                url,
+                headers=headers,
+                data=body,
+                allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
                 if resp.status == 401:
                     await self._handle_unauthorized(f"POST {procedure}")
-                if resp.status == 429:
-                    _LOGGER.warning(
-                        "Norish: POST %s rate-limited (429)", procedure
-                    )
-                    raise UpdateFailed(
-                        f"Norish API rate limit reached for POST {procedure}"
-                    )
+                self.check_rate_limit(resp)
                 if resp.status not in (200, 201):
                     text = await resp.text()
                     _LOGGER.error(
@@ -660,20 +597,16 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except aiohttp.ClientError as err:
             _LOGGER.error("Norish: POST %s network error: %s", procedure, err)
             return None
-        except asyncio.TimeoutError:
+        except TimeoutError:
             _LOGGER.error("Norish: POST %s timed out", procedure)
             return None
 
     # ------------------------------------------------------------------
-    # Public mutation helpers (used by todo.py)
+    # Public mutation helpers
     # ------------------------------------------------------------------
 
     async def _async_refresh_after_mutation(self) -> None:
-        """Refresh right away so follow-up actions use the new item versions.
-
-        Not debounced (async_request_refresh waits up to 10 s), and allowed
-        inside the nightly quiet window because the user just acted.
-        """
+        """Refresh core data immediately so follow-up actions use current versions."""
         self._force_refresh = True
         try:
             await self.async_refresh()
@@ -690,86 +623,148 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data.get("groceries", []) if self.data else []
         )
         version_by_id = {g.get("id"): g.get("version") for g in groceries}
-        refs: list[dict[str, Any]] = []
+        refs = []
         for grocery_id in grocery_ids:
             version = version_by_id.get(grocery_id)
             if not isinstance(version, int) or version < 1:
-                _LOGGER.warning(
-                    "Norish: no version known for grocery %s – skipping", grocery_id
+                raise HomeAssistantError(
+                    "Unknown Norish grocery version; refresh the list."
                 )
-                continue
             refs.append({"id": grocery_id, "version": version})
         return refs
 
-    async def async_delete_groceries(self, grocery_ids: list[str]) -> bool:
-        """Delete grocery items from Norish."""
-        refs = self._grocery_refs(grocery_ids)
-        if not refs:
-            return False
-        result = await self._post_trpc("groceries.delete", {"groceries": refs})
-        if result is None:
-            _LOGGER.error("Norish: failed to delete groceries %s", grocery_ids)
-            return False
-        _LOGGER.debug("Norish: deleted groceries %s", grocery_ids)
-        await self._async_refresh_after_mutation()
-        return True
+    async def _mutation_result(self, procedure: str, payload: Any) -> dict:
+        """Send a mutation exactly once and check transport and tRPC errors."""
+        if self._cooldown_active():
+            raise HomeAssistantError("Norish is rate limited; try again later.")
+        try:
+            batch = await self._post_trpc(procedure, payload)
+        except (
+            ConfigEntryAuthFailed,
+            UpdateFailed,
+            ValueError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(f"Norish request failed: {procedure}") from err
+        result = self._safe_get_trpc_result(batch)
+        if not isinstance(result, dict):
+            raise HomeAssistantError(f"Norish request failed: {procedure}")
+        return result
 
-    async def async_toggle_grocery(
-        self, grocery_id: str, is_done: bool
-    ) -> bool:
-        """Toggle a grocery item's done state."""
-        refs = self._grocery_refs([grocery_id])
-        if not refs:
-            return False
-        payload: dict[str, Any] = {"groceries": refs, "isDone": is_done}
-        result = await self._post_trpc("groceries.toggle", payload)
-        if result is None:
-            _LOGGER.error(
-                "Norish: failed to toggle grocery %s (isDone=%s)",
-                grocery_id, is_done,
-            )
-            return False
-        _LOGGER.debug("Norish: toggled grocery %s → isDone=%s", grocery_id, is_done)
-        await self._async_refresh_after_mutation()
-        return True
-
-    async def async_create_grocery(self, text: str, store_id: str | None) -> bool:
-        """Add a new grocery item to Norish (optionally assigned to a store)."""
-        payload = [
-            {
-                "id": str(uuid.uuid4()),
-                "name": text,
-                "unit": None,
-                "amount": None,
-                "isDone": False,
-                "storeId": store_id,
-            }
-        ]
-        result = await self._post_trpc("groceries.create", payload)
-        if result is None:
-            _LOGGER.error("Norish: failed to create grocery '%s'", text)
-            return False
-        _LOGGER.debug("Norish: created grocery '%s' (store %s)", text, store_id)
-        await self._async_refresh_after_mutation()
-        return True
-
-    async def async_rename_grocery(self, grocery_id: str, text: str) -> bool:
-        """Change a grocery item's text; Norish parses amount/unit from it."""
-        refs = self._grocery_refs([grocery_id])
-        if not refs:
-            return False
+    async def async_plan_recipe(self, recipe_id: str, day: str, slot: str) -> bool:
+        """Create one item. Never report a failed read-back as a failed write."""
+        key = (recipe_id, day, slot)
+        if key in self._planning:
+            raise HomeAssistantError("This meal is already being planned.")
         payload = {
-            "groceryId": grocery_id,
-            "raw": text,
-            "version": refs[0]["version"],
+            "id": str(uuid.uuid4()),
+            "date": day,
+            "slot": slot,
+            "itemType": "recipe",
+            "recipeId": recipe_id,
         }
-        result = await self._post_trpc("groceries.update", payload)
-        if result is None:
-            _LOGGER.error("Norish: failed to rename grocery %s", grocery_id)
-            return False
-        _LOGGER.debug("Norish: renamed grocery %s → '%s'", grocery_id, text)
+        self._planning.add(key)
+        try:
+            result = await self._mutation_result("calendar.createItem", payload)
+            # tRPC returns {id, item}, not the grocery mutations' success flag.
+            item = result.get("item")
+            if (
+                result.get("id") != payload["id"]
+                or not isinstance(item, dict)
+                or any(item.get(k) != v for k, v in payload.items())
+                or result.get("success") is False
+                or result.get("stale")
+            ):
+                raise HomeAssistantError("Norish did not confirm the planned meal.")
+            try:
+                await self._async_refresh_after_mutation()
+            except (HomeAssistantError, UpdateFailed, TimeoutError):
+                return False
+            return self.last_update_success
+        finally:
+            self._planning.discard(key)
+
+    async def _mutate_groceries(self, procedure: str, payload: Any) -> None:
+        """Check optimistic locking before reporting success."""
+        result = await self._mutation_result(procedure, payload)
+        if result.get("stale"):
+            # A reorder/delete may have applied only part of the batch.
+            await self._async_refresh_after_mutation()
+            raise HomeAssistantError(
+                "The Norish list changed. Check the list and try again."
+            )
+        if procedure == "groceries.create" and "ids" in result:
+            ids = result["ids"]
+            success = isinstance(ids, list) and len(ids) == len(payload) and all(ids)
+        else:
+            success = result.get("success") is True
+        if not success or result.get("success") is False:
+            raise HomeAssistantError(f"Norish rejected the change: {procedure}")
         await self._async_refresh_after_mutation()
-        return True
+
+    async def async_delete_groceries(self, grocery_ids: list[str]) -> None:
+        """Delete grocery items from Norish."""
+        await self._mutate_groceries(
+            "groceries.delete", {"groceries": self._grocery_refs(grocery_ids)}
+        )
+
+    async def async_toggle_grocery(self, grocery_id: str, is_done: bool) -> None:
+        """Toggle a grocery item's done state."""
+        await self._mutate_groceries(
+            "groceries.toggle",
+            {"groceries": self._grocery_refs([grocery_id]), "isDone": is_done},
+        )
+
+    async def async_create_groceries(
+        self, ingredients: list[Ingredient], store_id: str | None
+    ) -> None:
+        """Keep the original amounts, unit IDs and order in one mutation."""
+        if not ingredients or any(
+            line.heading or not line.name.strip() for line in ingredients
+        ):
+            raise HomeAssistantError("Select at least one valid ingredient.")
+        await self._mutate_groceries(
+            "groceries.create",
+            [
+                {
+                    "id": str(uuid.uuid4()),
+                    "name": line.name,
+                    "unit": line.unit,
+                    "amount": line.amount,
+                    "isDone": False,
+                    "storeId": store_id,
+                }
+                for line in ingredients
+            ],
+        )
+
+    async def async_create_grocery(self, text: str, store_id: str | None) -> None:
+        """Use the same checked create path for manual HA items."""
+        await self.async_create_groceries(
+            [Ingredient(text, None, None, False)], store_id
+        )
+
+    async def async_rename_grocery(self, grocery_id: str, text: str) -> None:
+        """Change a grocery item's text; Norish parses amount/unit from it."""
+        ref = self._grocery_refs([grocery_id])[0]
+        await self._mutate_groceries(
+            "groceries.update",
+            {"groceryId": grocery_id, "raw": text, "version": ref["version"]},
+        )
+
+    async def async_reorder_groceries(self, grocery_ids: list[str]) -> None:
+        """Reorder inside a store only. Do not assign stores or save preferences."""
+        refs = self._grocery_refs(grocery_ids)
+        await self._mutate_groceries(
+            "groceries.reorderInStore",
+            {
+                "updates": [
+                    {**ref, "sortOrder": index} for index, ref in enumerate(refs)
+                ],
+                "savePreference": False,
+            },
+        )
 
     # ------------------------------------------------------------------
     # Core data update
@@ -779,21 +774,17 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch all Norish data.
 
         On 401: see _handle_unauthorized (cooldown first, re-auth only after).
-        On 429: raises UpdateFailed so HA retries on the next poll interval.
+        On 429: wait for Retry-After or fall back to normal backoff.
         On network errors: raises UpdateFailed so HA retries on next poll.
         Backoff: update_interval grows after each failure and resets on success.
         """
-        # During a rate-limit cooldown or the nightly quiet window no request is
-        # sent at all – that gap is what resets the key's rate-limit counter.
-        # Keep serving the last data so entities stay available.
+        # Keep serving the last data while requests are paused.
         if self._cooldown_active():
             self._apply_reconnect_backoff()
             if self.data:
                 return self.data
+            self._empty_recipe_status = "unavailable"
             raise UpdateFailed("Norish: API key rate-limited, cooling down")
-        if self.data and self._in_quiet_window() and not self._force_refresh:
-            _LOGGER.debug("Norish: nightly quiet window – skipping poll")
-            return self.data
 
         data: dict[str, Any] = {
             "calendar": [],
@@ -802,46 +793,52 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         try:
-            await self._fetch_calendar_and_groceries(data)
+            first_page = await self._fetch_calendar_and_groceries(data)
             await self._fetch_stores_cached(data)
-        except ConfigEntryAuthFailed:
-            # API key is invalid → user must reconfigure
+        except Exception as err:
+            self._empty_recipe_status = "unavailable"
             self._consecutive_failures += 1
             self._apply_reconnect_backoff()
-            raise
-        except UpdateFailed:
-            # Rate-limit or explicit failure → HA will retry on next interval
-            self._consecutive_failures += 1
-            self._apply_reconnect_backoff()
-            raise
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.error("Norish: failed to fetch core data: %s", err)
-            self._consecutive_failures += 1
-            self._apply_reconnect_backoff()
+            if isinstance(err, (ConfigEntryAuthFailed, UpdateFailed)):
+                raise
             raise UpdateFailed(f"Error fetching Norish data: {err}") from err
 
-        # --- Optional: recipe details + image caching ---
-        try:
-            await self._fetch_recipe_details_cached(data)
-            await self._download_and_cache_images(data)
-        except ConfigEntryAuthFailed:
-            _LOGGER.warning(
-                "Norish: recipe endpoint returned 401 – core data loaded OK"
-            )
-        except UpdateFailed as err:
-            _LOGGER.warning(
-                "Norish: recipe fetch rate-limited, using cached recipes: %s", err
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning(
-                "Norish: recipe details / image caching failed: %s", err
-            )
-
-        # Success – reset all failure counters and restore normal poll interval
+        # Core data is available. Don't reset a cooldown started by a later request.
         self._consecutive_failures = 0
         self._consecutive_auth_failures = 0
         self._cooldown_used = False
-        self._cooldown_until = None
+        if not self._cooldown_active():
+            self._cooldown_until = None
+
+        if first_page is not None:
+            try:
+                # A large import or a stalled image must not hold up the core
+                # entities indefinitely. Completed details survive into the next poll.
+                async with asyncio.timeout(15):
+                    calendar_images = {
+                        event["recipeId"]: event["recipeImage"]
+                        for event in data["calendar"]
+                        if event.get("recipeId") and event.get("recipeImage")
+                    }
+                    await self._sync_recipes(first_page, calendar_images)
+            except Exception as err:  # noqa: BLE001
+                self._empty_recipe_status = "unavailable"
+                _LOGGER.warning(
+                    "Norish: keeping cached recipes (%s)", type(err).__name__
+                )
+        elif not self._force_refresh:
+            # Missing/failed recipes.list in a partial tRPC response.
+            self._empty_recipe_status = "unavailable"
+
+        for event in data["calendar"]:
+            if recipe := self.recipes.get(event.get("recipeId")):
+                event["_recipe"] = {
+                    "name": recipe.name,
+                    "image": recipe.image,
+                    "video": recipe.video,
+                }
+                event["_local_image"] = recipe.local_image
+
         self._apply_reconnect_backoff()
 
         self._last_successful_update = date.today()
@@ -856,26 +853,35 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Data fetch methods
     # ------------------------------------------------------------------
 
-    async def _fetch_calendar_and_groceries(self, data: dict[str, Any]) -> None:
-        """Fetch calendar entries and the grocery list in ONE request."""
+    async def _fetch_calendar_and_groceries(self, data: dict[str, Any]) -> dict | None:
+        """Share one rate-limit slot with the first recipe page on regular polls."""
         today = date.today()
         start_date = (today - timedelta(days=1)).strftime("%Y-%m-%d")
         end_date = (today + timedelta(days=14)).strftime("%Y-%m-%d")
 
-        _LOGGER.debug("Norish: fetching calendar %s → %s + groceries", start_date, end_date)
-
-        batch = await self._fetch_trpc_batch(
-            [
-                ("calendar.listItems", {"startISO": start_date, "endISO": end_date}),
-                ("groceries.list", None),
-            ]
+        _LOGGER.debug(
+            "Norish: fetching calendar %s → %s + groceries", start_date, end_date
         )
-        if not batch:
-            _LOGGER.warning("Norish: no calendar / grocery data received")
-            return
 
-        self._parse_calendar(data, self._safe_get_trpc_result(batch, [], index=0))
-        self._parse_groceries(data, self._safe_get_trpc_result(batch, {}, index=1))
+        calls = [
+            ("calendar.listItems", {"startISO": start_date, "endISO": end_date}),
+            ("groceries.list", None),
+        ]
+        include_recipes = not self._force_refresh
+        if include_recipes:
+            calls.append(("recipes.list", {"cursor": 0, "limit": 100}))
+        batch = await self._fetch_trpc_batch(calls)
+        if not batch and include_recipes:
+            # Older servers may reject the whole batch for an unknown procedure.
+            # 401/429 raise instead; never bypass their normal backoff.
+            batch = await self._fetch_trpc_batch(calls[:2])
+        calendar = self._safe_get_trpc_result(batch, index=0)
+        groceries = self._safe_get_trpc_result(batch, index=1)
+        if calendar is None or groceries is None:
+            raise UpdateFailed("Norish: missing calendar or grocery data")
+        self._parse_calendar(data, calendar)
+        self._parse_groceries(data, groceries)
+        return self._safe_get_trpc_result(batch, index=2) if include_recipes else None
 
     @staticmethod
     def _parse_calendar(data: dict[str, Any], items: Any) -> None:
@@ -963,150 +969,140 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store_map = dict(new_store_map)
         _LOGGER.debug("Norish: fetched and cached %d stores", len(new_store_map))
 
-    async def _fetch_recipe_details_cached(self, data: dict[str, Any]) -> None:
-        """Fetch recipe details, only re-fetching when the recipe ID set changes.
-
-        If the set of recipe IDs in the current calendar is identical to the
-        last fetch, the cached recipe details are reused — zero extra API calls.
-        """
-        calendar_items: list[dict[str, Any]] = data.get("calendar", [])
-        current_recipe_ids: frozenset[str] = frozenset(
-            event["recipeId"]
-            for event in calendar_items
-            if event.get("recipeId")
-        )
-
-        if not current_recipe_ids:
-            return
-
-        if current_recipe_ids == self._cached_recipe_ids and self._cached_recipes:
-            _LOGGER.debug(
-                "Norish: recipe IDs unchanged, reusing cache (%d recipes)",
-                len(self._cached_recipes),
+    async def _sync_recipes(self, page: dict, calendar_images: dict[str, str]) -> None:
+        """Read a complete index before removing anything, then fetch deltas only."""
+        summaries: dict[str, dict] = {}
+        cursor = 0
+        while True:
+            if not isinstance(page, dict) or not isinstance(page.get("recipes"), list):
+                raise UpdateFailed("Invalid recipe list")
+            for summary in page["recipes"]:
+                summaries[summary["id"]] = summary
+            next_cursor = page["nextCursor"]
+            if next_cursor is None:
+                if page.get("total", len(summaries)) != len(summaries):
+                    raise UpdateFailed("Incomplete recipe list")
+                break
+            if (
+                not isinstance(next_cursor, int)
+                or next_cursor <= cursor
+                or not page["recipes"]
+            ):
+                raise UpdateFailed("Invalid recipe cursor")
+            cursor = next_cursor
+            self._check_recipe_poll()
+            page = self._safe_get_trpc_result(
+                await self._fetch_trpc("recipes.list", {"cursor": cursor, "limit": 100})
             )
-        else:
-            # Fetch only the IDs we don't already have cached
-            new_ids = current_recipe_ids - set(self._cached_recipes.keys())
-            if new_ids:
-                _LOGGER.debug(
-                    "Norish: fetching %d new recipe(s) (cache has %d)",
-                    len(new_ids), len(self._cached_recipes),
-                )
-                for recipe_id in new_ids:
-                    details = await self._fetch_recipe_details(recipe_id)
-                    if details:
-                        self._cached_recipes[recipe_id] = details
-            else:
-                _LOGGER.debug("Norish: all recipes already cached")
 
-            # Remove recipes no longer referenced in the calendar
-            stale_ids = set(self._cached_recipes.keys()) - current_recipe_ids
-            for stale_id in stale_ids:
-                del self._cached_recipes[stale_id]
-
-            self._cached_recipe_ids = current_recipe_ids
-
-        # Attach cached recipe data to calendar events
-        for event in calendar_items:
-            recipe_id = event.get("recipeId")
-            if recipe_id and recipe_id in self._cached_recipes:
-                event["_recipe"] = self._cached_recipes[recipe_id]
-
-    async def _fetch_recipe_details(
-        self, recipe_id: str
-    ) -> dict[str, Any] | None:
-        """Fetch details for a single recipe."""
+        pending = [
+            summary
+            for rid, summary in summaries.items()
+            if rid not in self.recipes
+            or revision(summary) != self.recipes[rid].revision
+        ]
+        updated = self.recipes.copy()
+        self._pending_images.intersection_update(summaries)
         try:
-            r_data = await self._fetch_trpc("recipes.get", {"id": recipe_id})
-            if r_data:
-                result = self._safe_get_trpc_result(r_data, None)
-                if result:
-                    _LOGGER.debug(
-                        "Norish: loaded recipe '%s'",
-                        result.get("name", "unknown"),
-                    )
-                    return result  # type: ignore[no-any-return]
-        except ConfigEntryAuthFailed:
-            raise
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug(
-                "Norish: failed to load recipe %s: %s", recipe_id, err
-            )
+            # Bound URL length and avoid one HTTP request per changed recipe.
+            for start in range(0, len(pending), 10):
+                self._check_recipe_poll()
+                chunk = pending[start : start + 10]
+                results = await self._fetch_trpc_batch(
+                    [("recipes.get", {"id": summary["id"]}) for summary in chunk]
+                )
+                if not results:
+                    raise UpdateFailed("Missing recipe details")
+                for index, summary in enumerate(chunk):
+                    detail = self._safe_get_trpc_result(results, index=index)
+                    if not detail:
+                        continue
+                    try:
+                        recipe = prepare_recipe(summary, detail)
+                    except (AttributeError, KeyError, TypeError, ValueError):
+                        _LOGGER.warning("Norish: ignoring malformed recipe details")
+                        continue
+                    if not recipe.image and recipe.id in calendar_images:
+                        recipe = replace(recipe, image=calendar_images[recipe.id])
+                    if recipe.image:
+                        self._pending_images.add(recipe.id)
+                        previous = self.recipes.get(recipe.id)
+                        if previous and previous.image == recipe.image:
+                            recipe = replace(recipe, local_image=previous.local_image)
+                    else:
+                        self._pending_images.discard(recipe.id)
+                    updated[recipe.id] = recipe
+
+            # Images are lower priority than text. Finish interrupted downloads
+            # on a subsequent regular poll; never refetch a completed revision.
+            for rid in summaries:
+                if rid not in self._pending_images:
+                    continue
+                self._check_recipe_poll()
+                try:
+                    local = await self._cache_image(updated[rid])
+                except (aiohttp.ClientError, OSError) as err:
+                    _LOGGER.debug("Norish image unavailable (%s)", type(err).__name__)
+                    continue
+                if local:
+                    updated[rid] = replace(updated[rid], local_image=local)
+                self._pending_images.remove(rid)
+        finally:
+            # Preserve the last good detail on partial failures, in server order.
+            self.recipes = {rid: updated[rid] for rid in summaries if rid in updated}
+            # A nonempty index with no usable details is not an empty library.
+            self._empty_recipe_status = "unavailable" if summaries else "ready"
+
+    def _check_recipe_poll(self) -> None:
+        """A concurrent request may have started a rate-limit pause."""
+        if self._cooldown_active():
+            raise UpdateFailed("Recipe polling paused")
+
+    def image_url(self, path: str) -> str | None:
+        """Never forward the key to a host supplied by a recipe."""
+        try:
+            base = URL(self.base_url + "/")
+            url = base.join(URL(path))
+            if url.origin() == base.origin() and url.user is None:
+                return str(url)
+        except (TypeError, ValueError):
+            pass
         return None
 
-    # ------------------------------------------------------------------
-    # Image caching
-    # ------------------------------------------------------------------
-
-    async def _download_and_cache_images(self, data: dict[str, Any]) -> None:
-        """Download and locally cache recipe images."""
-        calendar_items: list[dict[str, Any]] = data.get("calendar", [])
-
-        for event in calendar_items:
-            if event.get("itemType") == "note":
-                continue
-            recipe = event.get("_recipe") or {}
-            # calendar.listItems already returns recipeImage (Norish v0.19+)
-            image_path: str | None = (
-                recipe.get("image")
-                or recipe.get("imageUrl")
-                or event.get("recipeImage")
-            )
-            if not image_path:
-                continue
-
-            image_url = (
-                f"{self.base_url}{image_path}"
-                if image_path.startswith("/")
-                else image_path
-            )
-            local_path = await self._cache_image(
-                image_url, event.get("recipeId", "unknown")
-            )
-            if local_path:
-                event["_local_image"] = local_path
-
-    async def _cache_image(
-        self, image_url: str, recipe_id: str
-    ) -> str | None:
-        """Download an image and cache it locally."""
-        try:
-            url_hash = hashlib.md5(image_url.encode()).hexdigest()[:12]  # noqa: S324
-            filename = f"{recipe_id}_{url_hash}.jpg"
-            local_file_path = os.path.join(self._image_cache_path, filename)
-
-            file_exists = await self.hass.async_add_executor_job(
-                os.path.exists, local_file_path
-            )
-            if file_exists:
-                return f"/local/norish_images/{filename}"
-
-            headers = self._get_headers()
-            session = async_get_clientsession(self.hass)
-
-            async with session.get(
-                image_url, headers=headers,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                if resp.status != 200:
-                    _LOGGER.debug(
-                        "Norish: could not download image %s (status %s)",
-                        image_url, resp.status,
-                    )
-                    return None
-                image_data = await resp.read()
-
-            await self.hass.async_add_executor_job(
-                self._write_image, local_file_path, image_data
-            )
-            _LOGGER.debug("Norish: cached image %s", filename)
-            return f"/local/norish_images/{filename}"
-
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug(
-                "Norish: failed to cache image %s: %s", image_url, err
-            )
+    async def _cache_image(self, recipe: Recipe) -> str | None:
+        """Use the calendar's image cache, invalidating even stable URLs on edits."""
+        image_url = self.image_url(recipe.image or "")
+        if not image_url:
             return None
+        key = f"{recipe.id}:{recipe.revision}:{image_url}"
+        filename = hashlib.sha256(key.encode()).hexdigest() + ".jpg"
+        path = os.path.join(self._image_cache_path, filename)
+        local = f"/local/norish_images/{filename}"
+        if await self.hass.async_add_executor_job(os.path.isfile, path):
+            return local
+        session = async_get_clientsession(self.hass)
+        async with session.get(
+            image_url,
+            headers={**self._get_headers(), "Accept": "image/*"},
+            allow_redirects=False,
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status == 401:
+                await self._handle_unauthorized("recipe image")
+            self.check_rate_limit(resp)
+            if resp.status >= 500:
+                raise aiohttp.ClientError("Image server unavailable")
+            if resp.status != 200 or not resp.content_type.lower().startswith(
+                "image/"
+            ):
+                return None
+            image_data = await resp.read()
+        if image_data:
+            await self.hass.async_add_executor_job(
+                self._write_image, path, image_data
+            )
+            return local
+        return None
 
     @staticmethod
     def _write_image(path: str, data: bytes) -> None:

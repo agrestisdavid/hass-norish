@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-22
+
+Changes in the [agrestisdavid/hass-norish](https://github.com/agrestisdavid/hass-norish) fork.
+
+### Added
+- Recipe card `custom:norish-recipes-card`, loaded by the integration itself: browse
+  all recipes, flip a dish, cook step by step, add it to the meal plan or put its
+  ingredients on the shopping list. German and English.
+- Reorder shopping list items from Home Assistant.
+
+### Changed
+- Removed the nightly quiet window. Current Norish versions count requests in fixed
+  windows; the integration now waits for `Retry-After` on a `429`.
+
+### Fixed
+- Failed shopping list changes are reported as errors instead of silently succeeding.
+
 ## [1.8.0] - 2026-10-25
 
 ### Fixed — "API key expired" after ~24 hours (rate limit, not expiry)

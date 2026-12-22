@@ -5,10 +5,10 @@ import logging
 import os
 
 import aiohttp
-
 from homeassistant.components.camera import Camera
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -143,20 +143,29 @@ class NorishRecipeCamera(CoordinatorEntity, Camera):
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Failed to read cached image: %s", err)
 
-            # Fallback: fetch from remote
+            # Respect API cooldowns and avoid retrying an already checked image.
+            if event.get("_recipe") or self.coordinator._cooldown_active():
+                return None
             image_url = self._get_current_image_url()
             if image_url and not image_url.startswith("/local/"):
+                image_url = self.coordinator.image_url(image_url)
+                if not image_url:
+                    return None
                 try:
-                    from homeassistant.helpers.aiohttp_client import async_get_clientsession
                     headers: dict = self.coordinator._get_headers()
                     http_session = async_get_clientsession(self.hass)
 
                     async with http_session.get(
                         image_url,
-                        headers=headers,
+                        headers={**headers, "Accept": "image/*"},
+                        allow_redirects=False,
                         timeout=aiohttp.ClientTimeout(total=10),
                     ) as response:
-                        if response.status == 200:
+                        self.coordinator.check_rate_limit(response)
+                        if (
+                            response.status == 200
+                            and response.content_type.lower().startswith("image/")
+                        ):
                             return await response.read()
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Failed to fetch remote image: %s", err)

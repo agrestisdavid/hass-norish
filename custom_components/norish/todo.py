@@ -1,11 +1,10 @@
 """Todo platform for Norish shopping list.
 
 Creates one TodoListEntity per store (+ one for unsorted items).
-Add, rename, check/uncheck and delete are synced back to the Norish API.
+Add, rename, check/uncheck, reorder and delete are synced back to the Norish API.
 """
 from __future__ import annotations
 
-import logging
 import re
 
 from homeassistant.components.todo import (
@@ -16,20 +15,25 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import NorishCoordinator
-
-_LOGGER = logging.getLogger(__name__)
+from .recipes import quantity
 
 _UNSORTED_NAME = "Unsorted"
 
 
-def _slugify(name: str) -> str:
-    """Turn a store name into a safe entity-id component."""
-    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+def shopping_unique_id(entry_id: str, store_name: str | None = None) -> str:
+    """Preserve the original registry identities, including renamed entities."""
+    slug = (
+        "unsorted"
+        if store_name is None
+        else re.sub(r"[^a-z0-9]+", "_", store_name.lower()).strip("_")
+    )
+    return f"{entry_id}_shopping_{slug}"
 
 
 async def async_setup_entry(
@@ -83,7 +87,7 @@ def _build_entities(
     return entities
 
 
-def _grocery_to_todo_item(grocery: dict) -> TodoItem:
+def _grocery_to_todo_item(grocery: dict, language: str) -> TodoItem:
     """Convert a Norish grocery dict to a HA TodoItem."""
     item_id: str = grocery.get("id", "")
     name: str = grocery.get("name") or grocery.get("ingredient") or "Unknown"
@@ -92,15 +96,8 @@ def _grocery_to_todo_item(grocery: dict) -> TodoItem:
         or grocery.get("checked", False)
         or grocery.get("completed", False)
     )
-    amount = grocery.get("amount")
-    unit: str = grocery.get("unit", "")
-
-    if amount and unit:
-        summary = f"{amount}{unit} {name}"
-    elif amount:
-        summary = f"{amount}× {name}"
-    else:
-        summary = name
+    amount = quantity(grocery.get("amount"), grocery.get("unit"), language)
+    summary = f"{amount} {name}".strip()
 
     return TodoItem(
         uid=item_id,
@@ -129,17 +126,16 @@ class NorishStoreList(CoordinatorEntity, TodoListEntity):
         self.store_id = store_id
         self._store_name = store_name
 
-        if store_id is None:
-            self._attr_name = f"Norish {store_name}"
-            self._attr_unique_id = f"{entry.entry_id}_shopping_unsorted"
-        else:
-            self._attr_name = f"Norish {store_name}"
-            self._attr_unique_id = f"{entry.entry_id}_shopping_{_slugify(store_name)}"
+        self._attr_name = f"Norish {store_name}"
+        self._attr_unique_id = shopping_unique_id(
+            entry.entry_id, None if store_id is None else store_name
+        )
 
         self._attr_supported_features = (
             TodoListEntityFeature.CREATE_TODO_ITEM
             | TodoListEntityFeature.UPDATE_TODO_ITEM
             | TodoListEntityFeature.DELETE_TODO_ITEM
+            | TodoListEntityFeature.MOVE_TODO_ITEM
         )
 
     @property
@@ -156,36 +152,47 @@ class NorishStoreList(CoordinatorEntity, TodoListEntity):
         else:
             filtered = [g for g in groceries if g.get("storeId") == self.store_id]
 
-        return [_grocery_to_todo_item(g) for g in filtered]
+        filtered.sort(key=lambda item: item.get("sortOrder", 0))
+        language = self.coordinator.hass.config.language
+        return [_grocery_to_todo_item(g, language) for g in filtered]
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        """Add a new item to this store's list in Norish.
-
-        Norish parses amount and unit from the text, e.g. "2 kg flour".
-        """
+        """Create an item; the coordinator raises HomeAssistantError on rejection."""
         if not item.summary:
-            return
-        _LOGGER.debug("Norish: create '%s' in store %s", item.summary, self.store_id)
+            raise HomeAssistantError("A grocery name is required.")
         await self.coordinator.async_create_grocery(item.summary, self.store_id)
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
-        """Rename and/or toggle an item — syncs back to Norish immediately."""
-        if not item.uid:
-            return
-        current = next(
-            (t for t in self.todo_items if t.uid == item.uid), None
-        )
-
-        if item.summary and current is not None and item.summary != current.summary:
-            _LOGGER.debug("Norish: rename %s → '%s'", item.uid, item.summary)
+        """Rename and/or toggle an item in this store."""
+        current = next((t for t in self.todo_items if t.uid == item.uid), None)
+        if current is None or not item.uid:
+            raise HomeAssistantError("Grocery not found in this list.")
+        if item.summary is not None and item.summary != current.summary:
+            if not item.summary.strip():
+                raise HomeAssistantError("A grocery name is required.")
             await self.coordinator.async_rename_grocery(item.uid, item.summary)
-
-        if current is None or item.status != current.status:
-            is_done = item.status == TodoItemStatus.COMPLETED
-            _LOGGER.debug("Norish: toggle %s → isDone=%s", item.uid, is_done)
-            await self.coordinator.async_toggle_grocery(item.uid, is_done)
+        if item.status is not None and item.status != current.status:
+            await self.coordinator.async_toggle_grocery(
+                item.uid, item.status == TodoItemStatus.COMPLETED
+            )
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        """Delete items — syncs back to Norish immediately."""
-        _LOGGER.debug("Norish: delete items %s", uids)
-        await self.coordinator.async_delete_groceries(list(uids))
+        """Delete only items present in this store."""
+        if not set(uids).issubset({item.uid for item in self.todo_items}):
+            raise HomeAssistantError("Grocery not found in this list.")
+        if uids:
+            await self.coordinator.async_delete_groceries(uids)
+
+    async def async_move_todo_item(
+        self, uid: str, previous_uid: str | None = None
+    ) -> None:
+        """Place uid after previous_uid, or at the front when it is omitted."""
+        ids = [item.uid for item in self.todo_items if item.uid]
+        if uid not in ids or (previous_uid is not None and previous_uid not in ids):
+            raise HomeAssistantError("Grocery not found in this list.")
+        if previous_uid == uid:
+            return
+        ids.remove(uid)
+        index = 0 if previous_uid is None else ids.index(previous_uid) + 1
+        ids.insert(index, uid)
+        await self.coordinator.async_reorder_groceries(ids)

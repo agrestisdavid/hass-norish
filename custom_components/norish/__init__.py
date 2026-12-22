@@ -4,47 +4,44 @@ v1.6.10 – Catch TimeoutError during startup validation so HA retries via Confi
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+from pathlib import Path
 
-import aiohttp
-
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_URL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import CONF_NORISH_EMAIL, CONF_NORISH_PASSWORD, DEFAULT_URL, DOMAIN
 from .coordinator import NorishCoordinator
+from .websocket import add_ingredients, notify_cards, plan_recipe, subscribe
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[str] = ["sensor", "todo", "calendar", "camera", "media_player"]
 
 
-async def _validate_api_key(hass: HomeAssistant, base_url: str, api_key: str) -> None:
-    """Quick validation that the API key works (single GET)."""
-    session = async_get_clientsession(hass)
-    headers = {
-        "x-api-key": api_key,
-        "User-Agent": "HomeAssistant/Norish",
-        "Accept": "application/json",
-    }
-    url = (
-        f"{base_url}/api/trpc/groceries.list"
-        "?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%7D%7D"
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the bundled module and websocket commands once, not per entry."""
+    path = Path(__file__).parent / "www" / "norish-recipes-card.js"
+    url = f"/{DOMAIN}/{path.name}"
+    version = hashlib.sha256(
+        await hass.async_add_executor_job(path.read_bytes)
+    ).hexdigest()[:12]
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url, str(path), True)]
     )
-    try:
-        async with session.get(
-            url, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
-        ) as resp:
-            if resp.status == 401:
-                raise ConfigEntryAuthFailed("Norish API key invalid or expired")
-            if resp.status >= 500:
-                raise ConfigEntryNotReady(
-                    f"Norish server error ({resp.status}) during setup"
-                )
-    except (aiohttp.ClientError, TimeoutError) as err:
-        raise ConfigEntryNotReady(f"Cannot connect to Norish: {err}") from err
+    frontend.add_extra_js_url(hass, f"{url}?v={version}")
+    websocket_api.async_register_command(hass, subscribe)
+    websocket_api.async_register_command(hass, add_ingredients)
+    websocket_api.async_register_command(hass, plan_recipe)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -55,14 +52,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     norish_email: str = entry.data.get(CONF_NORISH_EMAIL, "")
     norish_password: str = entry.data.get(CONF_NORISH_PASSWORD, "")
 
-    # Quick check that the key is still valid
-    await _validate_api_key(hass, base_url, api_key)
-
     coordinator = NorishCoordinator(
         hass, entry, base_url, api_key,
         norish_email=norish_email,
         norish_password=norish_password,
     )
+
+    # Use the same rate-limit state for the startup check and subsequent polls.
+    try:
+        valid = await coordinator.async_validate_key()
+    except UpdateFailed as err:
+        if not coordinator._cooldown_active():
+            raise ConfigEntryNotReady(str(err)) from err
+        # The first refresh observes the cooldown without another request.
+    else:
+        if valid is None:
+            raise ConfigEntryNotReady("Cannot connect to Norish during setup")
+        if not valid:
+            raise ConfigEntryAuthFailed("Norish API key invalid or expired")
 
     try:
         await coordinator.async_config_entry_first_refresh()
@@ -80,6 +87,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
+    @callback
+    def publish() -> None:
+        notify_cards(hass)
+
+    entry.async_on_unload(coordinator.async_add_listener(publish))
+    publish()
+
     return True
 
 
@@ -89,6 +103,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry, PLATFORMS
     ):
         hass.data[DOMAIN].pop(entry.entry_id)
+        notify_cards(hass)
     return unload_ok
 
 
