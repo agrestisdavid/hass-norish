@@ -365,6 +365,53 @@ function setWriting(key, busy) {
   writeChanges.dispatchEvent(new CustomEvent('change', { detail: key }));
 }
 
+// Another card can ask for one recipe with Home Assistant's fire-dom-event
+// action. Cards already on the page with a catalog jump to it; otherwise the
+// next card to load its catalog takes the request. Used once, never stored.
+const OPEN_KEY = 'norish-recipes-card';
+const OPEN_MS = 10 * 1000;
+const liveCards = new Set();
+let wish = null;
+
+// apply returns whether a card had a catalog to decide the request.
+function takeWish(apply) {
+  if (wish && Date.now() >= wish.until) wish = null;
+  return !!wish && apply(wish.id);
+}
+
+// A navigation_path within Home Assistant, or null.
+function destination(path) {
+  if (typeof path !== 'string' || !/^[#/]/.test(path)) return null;
+  try {
+    const url = new URL(path, location.href);
+    return url.origin === location.origin ? url : null;
+  } catch { return null; }
+}
+
+// The same navigation as Home Assistant's navigate action.
+function navigate(url) {
+  history.pushState(null, '', url.href);
+  window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false }, composed: true }));
+}
+
+function openRecipe(event) {
+  const request = event.detail?.[OPEN_KEY];
+  if (!request || typeof request !== 'object') return;
+  let id = request.recipe_id;
+  if (typeof id === 'number' && Number.isFinite(id)) id = String(id);
+  // A newer tap always replaces an older, unused request.
+  wish = typeof id === 'string' && id.trim() ? { id: id.trim(), until: Date.now() + OPEN_MS } : null;
+  const url = destination(request.navigation_path);
+  // Another view: cards here are about to go. Keep the request for the card
+  // that mounts there; a hash on this view (a popup) still uses cards here.
+  if (!url || url.pathname === location.pathname) {
+    let taken = false;
+    for (const card of liveCards) if (takeWish(id => card.receiveWish(id))) taken = true;
+    if (taken) wish = null;
+  }
+  if (url) navigate(url);
+}
+
 class NorishRecipesCard extends HTMLElement {
   static getConfigElement() { return document.createElement('norish-recipes-editor'); }
   static getStubConfig() { return { height: DEFAULT_HEIGHT }; }
@@ -473,11 +520,13 @@ class NorishRecipesCard extends HTMLElement {
   }
 
   connectedCallback() {
+    liveCards.add(this);
     writeChanges.addEventListener('change', this.onWriteChange);
     this.subscribe();
   }
 
   disconnectedCallback() {
+    liveCards.delete(this);
     writeChanges.removeEventListener('change', this.onWriteChange);
     this.unsubscribe();
     this.stopWake();
@@ -557,6 +606,8 @@ class NorishRecipesCard extends HTMLElement {
       if (choice.revision !== current.get(id)?.revision) this.excluded.delete(id);
     }
     for (const id of this.plans.keys()) if (!current.has(id)) this.plans.delete(id);
+    // The first catalog decides a waiting request; it beats a resumed view and the plan.
+    if ((!sameList || oldState) && takeWish(id => this.showRecipe(id))) wish = null;
     if (sameList && !oldState && this.mode === 'add') return;
     if (sameList && !this.mode && !this.turned && !oldState) {
       if (afterSwipe) {
@@ -587,6 +638,35 @@ class NorishRecipesCard extends HTMLElement {
       }
     }
     this.draw();
+  }
+
+  // Show a requested dish from the front. Selections and plan forms stay;
+  // an unknown recipe leaves the card as it would start anyway.
+  showRecipe(id) {
+    if (!this.recipes.some(r => r.id === id)) return true;
+    this.turned = this.open = this.mode = this.plan = null;
+    this.at = this.stepScroll = 0;
+    this.needs = this.changed = this.removed = false;
+    this.importNote = '';
+    // Not a choice of the user: an untouched card is not resumed later.
+    this.browsed = false;
+    this.startId = id;
+    return true;
+  }
+
+  receiveWish(id) {
+    if (this.state || !this.target) return false;
+    // A request ends a swipe; apply a catalog held back for it first.
+    const held = this.deferred;
+    clearTimeout(this.settleTimer);
+    this.moving = this.touching = false;
+    this.deferred = null;
+    if (held) this.updateCatalog(held);
+    if (!this.state && this.recipes.some(r => r.id === id)) {
+      this.showRecipe(id);
+      this.draw(null);
+    }
+    return true;
   }
 
   get t() { return messages[this.lang]; }
@@ -1216,6 +1296,7 @@ class NorishRecipesEditor extends HTMLElement {
 if (!customElements.get('norish-recipes-card')) {
   customElements.define('norish-recipes-editor', NorishRecipesEditor);
   customElements.define('norish-recipes-card', NorishRecipesCard);
+  window.addEventListener('ll-custom', openRecipe);
   (window.customCards ||= []).push({
     type: 'norish-recipes-card', name: 'Norish – ' + messages[language()].title,
     description: messages[language()].description, preview: true,

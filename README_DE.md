@@ -39,6 +39,35 @@ Eine vollständige Home Assistant Integration für [Norish](https://github.com/n
 - Artikel mit Menge und Einheit
 - Erstellen, aktualisieren und löschen
 
+### 🍽️ Rezeptkarte (dieser Fork)
+- `custom:norish-recipes-card` wird von der Integration selbst geladen: Rezepte durchblättern, umdrehen, Schritt für Schritt kochen, einplanen, Zutaten auf die Einkaufsliste setzen und Rezepte per Link hinzufügen
+- Details und Optionen stehen in der [englischen README](README.md#recipe-card-this-fork)
+
+**Gericht von einer anderen Karte öffnen:** Jede Karte mit `tap_action` kann die Rezeptkarte bei einem Rezept öffnen, z. B. bei einer Mahlzeit aus `week_data` des Wochenplan-Sensors (`recipe_id`). Dafür dient die Home-Assistant-Aktion `fire-dom-event` mit einem Objekt `norish-recipes-card`:
+
+```yaml
+tap_action:
+  action: fire-dom-event
+  norish-recipes-card:
+    recipe_id: "abc123"          # recipe_id aus sensor.norish_week_planner
+    navigation_path: "#kochen"   # optional: öffnet zusätzlich das Popup mit der Karte
+```
+
+Rezeptkarten, die schon auf der Seite sind (auch in einem verborgenen Popup), springen zum Gericht. Gibt es noch keine, startet die nächste Karte dort, die ihre Rezepte lädt, etwa die im Popup. Führt `navigation_path` zu einer anderen Ansicht, überlassen die Karten der aktuellen Ansicht den Wunsch der Karte dort. Das Gericht erscheint auf der Vorderseite, ohne Kochmodus und ohne den Bildschirm wachzuhalten. Der Wunsch hat Vorrang vor einer gemerkten Ansicht und dem nächsten geplanten Gericht, gilt einmal und verfällt nach 10 Sekunden; danach verhält sich die Karte wie gewohnt. Eine unbekannte `recipe_id` lässt eine offene Karte unverändert, eine neue Karte startet wie üblich. Ein Aufruf ohne `recipe_id` verwirft einen noch nicht genutzten Wunsch. `navigation_path` funktioniert wie die Aktion `navigate` und nimmt nur Pfade innerhalb von Home Assistant an, z. B. `#kochen` oder `/lovelace/essen#kochen`. Man kann es auch weglassen und nach dem Ereignis selbst navigieren.
+
+Um das Rezept aus dem Plan einzusetzen, eignet sich eine Karte mit Templates in Aktionen, etwa [button-card](https://github.com/custom-cards/button-card):
+
+```yaml
+type: custom:button-card
+entity: sensor.norish_week_planner
+name: "[[[ return entity.attributes.week_data?.[0]?.meals?.[0]?.name ?? '' ]]]"
+tap_action:
+  action: fire-dom-event
+  norish-recipes-card:
+    recipe_id: "[[[ return entity.attributes.week_data?.[0]?.meals?.[0]?.recipe_id ?? '' ]]]"
+    navigation_path: "#kochen"
+```
+
 ### 📷 Kamera-Entitäten
 - Eine Kamera pro Mahlzeit-Typ
 - Lokal gecachte Bilder für schnelle Anzeige
