@@ -31,6 +31,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     RATE_LIMIT_COOLDOWN_SECONDS,
 )
+from .imports import RecipeImports
 from .recipes import Ingredient, Recipe, prepare_recipe, revision
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,8 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Separate from HA state: only the card sees the full ingredient lists.
         self.recipes: dict[str, Recipe] = {}
+        self.imports = RecipeImports(self)
+        self._catalog_lock = asyncio.Lock()
         # An empty dict alone cannot distinguish startup, failure and a confirmed
         # empty catalog. If we have any cached recipes they remain usable.
         self._empty_recipe_status = "loading"
@@ -244,10 +247,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 timeout=timeout,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
-                    _LOGGER.warning(
-                        "Norish: sign-in failed (status %d): %s", resp.status, body[:200]
-                    )
+                    _LOGGER.warning("Norish: sign-in failed (status %d)", resp.status)
                     return False
                 sign_in_data: dict[str, Any] = await resp.json()
 
@@ -257,10 +257,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 or (sign_in_data.get("data") or {}).get("token", "")
             )
             if not token:
-                _LOGGER.warning(
-                    "Norish: sign-in response contained no token: %s",
-                    str(sign_in_data)[:200],
-                )
+                _LOGGER.warning("Norish: sign-in response contained no token")
                 return False
 
             # --- Step 2: create a new API key ---
@@ -272,10 +269,8 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 timeout=timeout,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
                     _LOGGER.warning(
-                        "Norish: API key creation failed (status %d): %s",
-                        resp.status, body[:200],
+                        "Norish: API key creation failed (status %d)", resp.status
                     )
                     return False
                 key_data: dict[str, Any] = await resp.json()
@@ -285,10 +280,7 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 or (key_data.get("data") or {}).get("key", "")
             )
             if not new_key:
-                _LOGGER.warning(
-                    "Norish: API key creation response contained no key: %s",
-                    str(key_data)[:200],
-                )
+                _LOGGER.warning("Norish: API key creation response contained no key")
                 return False
 
             # --- Step 3: persist and apply the new key ---
@@ -307,13 +299,17 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return True
 
         except aiohttp.ClientError as err:
-            _LOGGER.warning("Norish: API key renewal network error: %s", err)
+            _LOGGER.warning(
+                "Norish: API key renewal network error: %s", type(err).__name__
+            )
             return False
         except TimeoutError:
             _LOGGER.warning("Norish: API key renewal timed out")
             return False
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Norish: API key renewal failed unexpectedly: %s", err)
+            _LOGGER.warning(
+                "Norish: API key renewal failed unexpectedly: %s", type(err).__name__
+            )
             return False
         finally:
             self._renewal_in_progress = False
@@ -770,7 +766,27 @@ class NorishCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Core data update
     # ------------------------------------------------------------------
 
+    async def async_add_imported_recipe(self, recipe: Recipe) -> None:
+        """Publish just the new detail without a full calendar or paginated poll."""
+        if recipe.image and not self._cooldown_active():
+            try:
+                local = await self._cache_image(recipe)
+                recipe = replace(recipe, local_image=local)
+            except (aiohttp.ClientError, OSError, UpdateFailed, ConfigEntryAuthFailed):
+                # The text is already available; retry the image on the next poll.
+                pass
+        async with self._catalog_lock:
+            if recipe.id not in self.recipes:
+                self.recipes = {recipe.id: recipe, **self.recipes}
+                if recipe.image and not recipe.local_image:
+                    self._pending_images.add(recipe.id)
+
     async def _async_update_data(self) -> dict[str, Any]:
+        """Do not let an older recipes.list snapshot erase a completed import."""
+        async with self._catalog_lock:
+            return await self._poll()
+
+    async def _poll(self) -> dict[str, Any]:
         """Fetch all Norish data.
 
         On 401: see _handle_unauthorized (cooldown first, re-auth only after).

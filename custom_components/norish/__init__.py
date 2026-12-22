@@ -19,7 +19,15 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import CONF_NORISH_EMAIL, CONF_NORISH_PASSWORD, DEFAULT_URL, DOMAIN
 from .coordinator import NorishCoordinator
-from .websocket import add_ingredients, notify_cards, plan_recipe, subscribe
+from .websocket import (
+    add_ingredients,
+    discard_import,
+    import_recipes,
+    notify_cards,
+    plan_recipe,
+    retry_import,
+    subscribe,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -41,6 +49,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, add_ingredients)
     websocket_api.async_register_command(hass, plan_recipe)
+    websocket_api.async_register_command(hass, import_recipes)
+    websocket_api.async_register_command(hass, retry_import)
+    websocket_api.async_register_command(hass, discard_import)
     return True
 
 
@@ -102,7 +113,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok := await hass.config_entries.async_unload_platforms(
         entry, PLATFORMS
     ):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        await coordinator.imports.async_close()
         notify_cards(hass)
     return unload_ok
 

@@ -7,7 +7,7 @@ ha-card{container-type:size;display:flex;flex-direction:column;height:var(--nori
 button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
 :focus-visible{outline:3px solid var(--primary-color);outline-offset:-3px}
 :is(.main,.next,.add,[aria-pressed=true]):focus-visible{outline-color:var(--text-primary-color);outline-offset:-5px}
-.top{display:flex;justify-content:space-between;align-items:baseline;padding:16px 16px 12px}
+.top{display:flex;justify-content:space-between;align-items:center;padding:16px 16px 12px;gap:4px;white-space:nowrap;flex:none}
 h2{margin:0;overflow-wrap:anywhere;font-size:22px;font-weight:500;line-height:1.2;text-wrap:balance}
 .dim{color:var(--secondary-text-color);font-size:14px}
 .row{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scroll-padding-left:16px;padding:0 16px 16px;scrollbar-width:none;flex:1;min-height:0;cursor:grab;user-select:none;-webkit-user-select:none}
@@ -89,7 +89,39 @@ ul{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow-y:auto;oversc
 .error{color:var(--error-color)}
 .nav{display:none;gap:4px}.nav button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}.nav button:hover{background:var(--divider-color)}
 .nav button:last-child svg{transform:scaleX(-1)}
-@media (hover:hover){.nav{display:flex}.top{align-items:center;padding:10px 10px 8px 16px}}
+@media (hover:hover){.nav{display:flex}.top{padding:10px 10px 8px 16px}}
+.tools{display:flex;align-items:center;gap:4px}
+.plus{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px 0 10px;border-radius:22px;font-size:15px;font-weight:500;white-space:nowrap;color:var(--norish-accent-text-color,var(--primary-color));background:var(--norish-secondary-button-background,var(--secondary-background-color))}
+.links{display:block;width:100%;min-height:104px;margin-top:14px;padding:12px;resize:none;font:inherit;font-size:16px;line-height:1.4;overflow-wrap:anywhere;color:inherit;background:var(--norish-day-background,var(--secondary-background-color));border:0;border-radius:10px}
+.hint{margin:8px 0 0;font-size:14px;line-height:1.4;color:var(--secondary-text-color)}
+.paste{margin-top:10px;min-height:48px;padding:0 16px;border-radius:10px;font-weight:500;background:var(--norish-secondary-button-background,var(--secondary-background-color));color:var(--norish-accent-text-color,inherit)}
+.ai{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:12px;align-items:center;width:100%;min-height:56px;margin-top:14px}
+.ai b{display:block;font-weight:500}.ai small{display:block;margin-top:2px;font-size:14px;line-height:1.35;color:var(--secondary-text-color)}
+.sw{width:52px;height:32px;padding:4px;border-radius:16px;background:var(--secondary-text-color);transition:background .15s}
+.sw i{display:block;width:24px;height:24px;border-radius:50%;background:var(--card-background-color);transition:transform .15s}
+[aria-checked=true] .sw{background:var(--primary-color)}[aria-checked=true] .sw i{transform:translateX(20px)}
+@media (prefers-reduced-motion:reduce){.sw,.sw i{transition:none}}
+.load{display:flex;flex-direction:column;height:100%;padding:18px 16px 16px;border-radius:10px;background:var(--norish-day-background,var(--secondary-background-color));min-height:0}
+.load h2{font-size:20px}.load p{margin:8px 0 0;font-size:15px;line-height:1.4;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.load .act{display:block;text-align:center;margin-top:8px;min-height:46px}.load .info{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:8px}
+.run{flex:none;height:4px;margin-top:auto;border-radius:2px;overflow:hidden;background:var(--divider-color)}
+.run i{display:block;width:35%;height:100%;border-radius:2px;background:var(--primary-color);animation:run 1.6s ease-in-out infinite alternate}
+@keyframes run{to{transform:translateX(186%)}}
+@media (prefers-reduced-motion:reduce){.run i{animation:none;width:100%}}
+.summary{min-width:0}.summary h2,.summary .dim{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.summary button{max-width:100%;text-decoration:underline;min-height:24px}
+.link-form{container-type:size;display:flex;flex-direction:column;flex:none;height:100%}
+.link-form .msg:empty{display:none}
+@container (max-height:500px){
+ .links{min-height:72px;margin-top:8px;padding:8px}.hint{margin-top:4px}
+ .ai,.paste{margin-top:6px}.paste,.link-form .back{min-height:44px}
+ .load{padding:12px}.load h2{font-size:18px}
+}
+@container (max-height:320px){
+ .link-form .sheet{padding-block:4px}.link-form .sheet h2{display:none}
+ .link-form .links{margin:0;min-height:56px}.link-form .add{margin-top:4px;min-height:44px}
+}
+@container (max-width:360px){.plus{padding:0 10px 0 6px;gap:2px}.top .nav,.tools{gap:0}}
 .empty{margin:auto;padding:32px 16px;text-align:center}
 @container (min-width:640px){
  .open{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-rows:minmax(0,1fr)}
@@ -104,12 +136,70 @@ const POT = icon('<path d="M5 10h14v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3zM2.5 12H5M19
 const DATE = icon('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>');
 const CART = icon('<path d="M3 4h2.5l2.2 11h10l2-8H6.3"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/>');
 const CLOSE = icon('<path d="M6 6l12 12M18 6L6 18"/>');
+const PLUS = icon('<path d="M12 5v14M5 12h14"/>');
+const MAX_LINKS = 10;
+let preferAI = false; // Page lifetime only. Never persist URLs or preferences in storage.
+
+function findLinks(text) {
+  const links = new Set();
+  for (const match of text.matchAll(/(?:^|[^\w/@])((?:https?:\/\/|www\.)[^\s<>"“”„»«]+)/gi)) {
+    let link = match[1].replace(/[.,;:!'’\]}]+$/, '');
+    if (link.endsWith(')') && !link.includes('(')) link = link.replace(/\)+$/, '');
+    try {
+      const url = new URL(/^www\./i.test(link) ? 'https://' + link : link);
+      if (!url.username && !url.password) links.add(url.href);
+    } catch { /* Not a web address. */ }
+    if (links.size > MAX_LINKS) break;
+  }
+  return [...links];
+}
+
+// A popup may be taller than the visual viewport above the on-screen keyboard.
+// Keep Back and Get recipe inside the visible part, with a scrolling middle.
+function fitLinkForm(card, form) {
+  const viewport = window.visualViewport || window;
+  const fit = () => {
+    const box = card.getBoundingClientRect();
+    const top = viewport.offsetTop || 0;
+    const inset = Math.max(0, top - box.top);
+    const bottom = Math.max(0, box.bottom - top - (viewport.height || window.innerHeight));
+    form.style.marginTop = inset + 'px';
+    form.style.height = Math.min(card.clientHeight, Math.max(180, card.clientHeight - inset - bottom)) + 'px';
+  };
+  const observer = new ResizeObserver(fit);
+  observer.observe(card);
+  viewport.addEventListener('resize', fit);
+  viewport.addEventListener('scroll', fit);
+  if (viewport !== window) window.addEventListener('scroll', fit);
+  fit();
+  return () => {
+    observer.disconnect();
+    viewport.removeEventListener('resize', fit);
+    viewport.removeEventListener('scroll', fit);
+    if (viewport !== window) window.removeEventListener('scroll', fit);
+  };
+}
 const SLOTS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 // Date-only calendar values, independent of the browser's zone and DST.
 const iso = d => d.toISOString().slice(0, 10);
 
 const messages = {
   de: {
+    link: 'Link', addTitle: 'Rezept aus Link', linkLabel: 'Link zum Rezept',
+    linkHint: 'Rezeptseite, Instagram, TikTok oder YouTube. Mehrere Links gehen auch.',
+    ai: 'Immer mit KI auslesen', aiOff: 'Aus: KI nur, wenn die Seite kein lesbares Rezept hat, und bei Videos.', aiOn: 'Dauert länger, hilft bei unvollständigen Seiten.',
+    paste: 'Aus Zwischenablage einfügen', fetch: n => n > 1 ? n + ' Rezepte holen' : 'Rezept holen', noLink: 'Darin steckt kein Link.',
+    loadingRecipe: 'Rezept wird geholt', loadingNote: 'Videos können etwas länger dauern. Du kannst das Fenster schließen.',
+    failedRecipe: 'Das hat nicht geklappt', again: 'Noch einmal', discard: 'Verwerfen',
+    exists: 'Dieses Rezept hast du schon.', failures: n => n + ' Fehler',
+    import_limit: 'Maximal 10 Links. Verwirf bei Bedarf alte Fehler.', import_duplicate: 'Diese Links sind schon in der Übersicht.',
+    invalid_url: 'Bitte einen gültigen Weblink mit höchstens 2048 Zeichen angeben.',
+    no_recipe: 'Auf dieser Seite wurde kein Rezept gefunden.', unreachable: 'Die Seite ist nicht erreichbar.',
+    ai_disabled: 'KI ist in Norish nicht aktiviert.', video_disabled: 'Videoimport ist in Norish nicht aktiviert.',
+    disabled: 'KI oder Videoimport ist in Norish nicht aktiviert.', timeout: 'Zeitüberschreitung beim Import.',
+    failed: 'Das Rezept konnte nicht geladen werden.', uncertain: 'Keine Bestätigung. Bitte zuerst in Norish prüfen.',
+    not_found: 'Import nicht mehr auffindbar. Bitte in Norish prüfen.', rate_limit: 'Zu viele Anfragen. Bitte später erneut versuchen.',
+    conflict: 'Norish importiert diesen Link bereits.', refresh_failed: 'Rezept gespeichert. Bitte erneut laden.',
     cook: 'Jetzt kochen', plan: 'Später kochen', shop: 'Zur Einkaufsliste', turn: 'Zurückdrehen',
     slots: { Breakfast: 'Frühstück', Lunch: 'Mittagessen', Dinner: 'Abendessen', Snack: 'Snack' },
     day: 'Wann?', meal: 'Welche Mahlzeit?', other: 'Anderer Tag', today: 'Heute', tomorrow: 'Morgen',
@@ -121,7 +211,7 @@ const messages = {
     exit: 'Beenden', needs: 'Zutaten', toStep: 'Zum Schritt', noSteps: 'Dieses Rezept hat in Norish keine Kochschritte.',
     title: 'Rezepte', count: n => n === 1 ? '1 Gericht' : n + ' Gerichte',
     minutes: n => n + ' Min.', servings: n => n + (n === 1 ? ' Portion' : ' Portionen'),
-    loading: 'Rezepte werden geladen …', empty: 'Noch keine Rezepte. Importiere in Norish dein erstes Gericht.',
+    loading: 'Rezepte werden geladen …', empty: 'Noch keine Rezepte. Füge dein erstes Gericht über + Link hinzu.',
     previous: 'Vorherige Gerichte', next: 'Weitere Gerichte', back: 'Zurück',
     select: 'Was fehlt dir?', all: 'Alle auswählen', none: 'Alle abwählen',
     busy: 'Wird hinzugefügt …', zero: 'Keine Zutat ausgewählt',
@@ -137,6 +227,21 @@ const messages = {
     description: 'Rezepte kochen, einplanen oder Zutaten zur Einkaufsliste hinzufügen.',
   },
   en: {
+    link: 'Link', addTitle: 'Recipe from link', linkLabel: 'Recipe link',
+    linkHint: 'A recipe page, Instagram, TikTok or YouTube. Several links work too.',
+    ai: 'Always read with AI', aiOff: 'Off: AI only for videos and pages without a readable recipe.', aiOn: 'Takes longer, helps with incomplete pages.',
+    paste: 'Paste from clipboard', fetch: n => n > 1 ? 'Get ' + n + ' recipes' : 'Get recipe', noLink: 'No link found in this text.',
+    loadingRecipe: 'Getting recipe', loadingNote: 'Videos may take longer. You can close this window.',
+    failedRecipe: 'That did not work', again: 'Try again', discard: 'Discard',
+    exists: 'You already have this recipe.', failures: n => n + (n === 1 ? ' error' : ' errors'),
+    import_limit: 'Up to 10 links. Discard old errors if needed.', import_duplicate: 'These links are already in the overview.',
+    invalid_url: 'Enter a valid web link of up to 2048 characters.',
+    no_recipe: 'No recipe found on this page.', unreachable: 'The page is unreachable.',
+    ai_disabled: 'AI is not enabled in Norish.', video_disabled: 'Video import is not enabled in Norish.',
+    disabled: 'AI or video import is not enabled in Norish.', timeout: 'The import timed out.',
+    failed: 'Could not load this recipe.', uncertain: 'No confirmation. Check Norish first.',
+    not_found: 'Import not found. Please check Norish.', rate_limit: 'Too many requests. Please try again later.',
+    conflict: 'Norish is already importing this link.', refresh_failed: 'Recipe saved. Please reload it.',
     cook: 'Cook now', plan: 'Cook later', shop: 'To shopping list', turn: 'Turn back',
     slots: { Breakfast: 'Breakfast', Lunch: 'Lunch', Dinner: 'Dinner', Snack: 'Snack' },
     day: 'When?', meal: 'Which meal?', other: 'Another day', today: 'Today', tomorrow: 'Tomorrow',
@@ -148,7 +253,7 @@ const messages = {
     exit: 'Exit', needs: 'Ingredients', toStep: 'Back to step', noSteps: 'This recipe has no cooking steps in Norish.',
     title: 'Recipes', count: n => n === 1 ? '1 dish' : n + ' dishes',
     minutes: n => n + ' min', servings: n => n + (n === 1 ? ' serving' : ' servings'),
-    loading: 'Loading recipes …', empty: 'No recipes yet. Import your first dish in Norish.',
+    loading: 'Loading recipes …', empty: 'No recipes yet. Add your first dish with + Link.',
     previous: 'Previous dishes', next: 'More dishes', back: 'Back',
     select: 'What do you need?', all: 'Select all', none: 'Deselect all',
     busy: 'Adding …', zero: 'No ingredients selected',
@@ -164,6 +269,9 @@ const messages = {
     description: 'Cook recipes, plan meals or add ingredients to your shopping list.',
   },
 };
+const importErrors = new Set(['invalid_url', 'import_limit', 'import_duplicate', 'no_recipe', 'unreachable',
+  'ai_disabled', 'video_disabled', 'disabled', 'timeout', 'not_found', 'uncertain', 'rate_limit',
+  'conflict', 'refresh_failed', 'invalid_target']);
 const language = hass => (hass?.language || navigator.language).startsWith('de') ? 'de' : 'en';
 const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const color = r => /^#[0-9a-f]{6}$/i.test(r.color) ? 'background:' + r.color : '';
@@ -269,12 +377,17 @@ class NorishRecipesCard extends HTMLElement {
     this.card = this.shadowRoot.querySelector('ha-card');
     this.card.addEventListener('click', e => this.handleClick(e.target.closest('button')));
     this.card.addEventListener('input', e => {
+      if ('links' in e.target.dataset) {
+        this.draft.text = e.target.value;
+        this.draft.error = '';
+        this.updateLinks();
+      }
       if ('date' in e.target.dataset) this.selectPlan({ date: e.target.value });
     });
     this.card.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && (this.open || this.turned)) {
+      if (e.key === 'Escape' && (this.open || this.turned || this.mode === 'add')) {
         e.stopPropagation();
-        if (this.open) this.leave(); else this.turn(null);
+        if (this.open || this.mode === 'add') this.leave(); else this.turn(null);
       }
     });
     this.height = DEFAULT_HEIGHT;
@@ -282,7 +395,13 @@ class NorishRecipesCard extends HTMLElement {
     this.resetView();
     this.onWriteChange = ({ detail }) => {
       if (this.state || detail !== this.writeKey) return;
-      if (this.mode === 'plan') this.updatePlan(); else this.draw();
+      if (this.mode === 'add') {
+        if (this.draft.sent) {
+          this.x = 0;
+          this.leave();
+        } else this.updateLinks();
+      } else if (this.mode === 'plan') this.updatePlan();
+      else this.draw();
     };
   }
 
@@ -292,6 +411,12 @@ class NorishRecipesCard extends HTMLElement {
     this.target = this.turned = this.open = this.mode = this.plan = null;
     this.plans = new Map();
     this.recipes = [];
+    this.imports = [];
+    this.draft = { text: '', forceAI: preferAI };
+    this.importNote = '';
+    this.moving = this.touching = false;
+    this.deferred = null;
+    clearTimeout(this.settleTimer);
     this.excluded = new Map();
     this.x = this.at = this.stepScroll = 0;
     this.needs = this.changed = this.browsed = false;
@@ -305,7 +430,7 @@ class NorishRecipesCard extends HTMLElement {
       paused.set(this.target, {
         until: Date.now() + RESUME_MS,
         recipe: this.recipes.find(r => r.id === open),
-        view: { turned, open, mode, at, needs, stepScroll, changed, x, plans, excluded },
+        view: { turned, open, mode, at, needs, stepScroll, changed, x, plans, excluded, draft: this.draft },
       });
     }
     // Transfer, don't copy: a pending response still updates its original form.
@@ -321,6 +446,10 @@ class NorishRecipesCard extends HTMLElement {
     Object.assign(this, saved.view);
     this.browsed = true;
     if (this.mode === 'plan') this.plan = this.plans.get(this.open);
+    if (this.mode === 'add' && this.draft.sent) {
+      this.mode = null;
+      this.x = 0;
+    }
     return saved.recipe;
   }
 
@@ -353,6 +482,7 @@ class NorishRecipesCard extends HTMLElement {
     this.unsubscribe();
     this.stopWake();
     this.stopRowObserver();
+    this.stopFit?.();
     this.pauseView();
   }
 
@@ -390,33 +520,56 @@ class NorishRecipesCard extends HTMLElement {
     }
   }
 
-  updateCatalog({ entity_id, status, recipes, next_recipe_id }) {
+  updateCatalog(event, afterSwipe = false) {
+    const { entity_id, status, recipes, next_recipe_id, imports = [], import_result } = event;
     const oldState = this.state;
-    this.state = status === 'loading' || status === 'unavailable' ? status :
-      !entity_id ? 'invalid_target' : recipes.length || status === 'ready' ? null : 'loading';
+    const sameList = this.target === entity_id;
+    if (sameList && this.moving && !this.mode && status === 'ready') {
+      // Do not tear down the native scroller or jump after the gesture ends.
+      this.deferred = event;
+      return;
+    }
+    this.deferred = null;
+    if (sameList && this.mode === 'add' && !oldState && ['loading', 'unavailable'].includes(status)) return;
+    this.state = !imports.length && (status === 'loading' || status === 'unavailable') ? status :
+      !entity_id ? 'invalid_target' : recipes.length || imports.length || status === 'ready' ? null : 'loading';
     // An empty loading event isn't a deletion. Wait for the resolved list
     // and its current catalog before restoring or requesting a wake lock.
     if (this.state) {
       if (this.state === 'invalid_target') this.resetView();
       return this.draw();
     }
-    const sameList = this.target === entity_id;
     // A plan-only update must not replace the row in the middle of a swipe.
-    if (sameList && !oldState && !this.open && recipes.length === this.recipes.length &&
+    if (sameList && !oldState && !this.open && !import_result &&
+        JSON.stringify(imports) === JSON.stringify(this.imports) && recipes.length === this.recipes.length &&
         recipes.every((r, i) => {
           const old = this.recipes[i];
           return old.id === r.id && old.revision === r.revision && old.img === r.img;
         })) return;
     const before = sameList ? this.recipes.find(r => r.id === this.open) : this.resumeView(entity_id);
+    this.imports = imports;
     this.recipes = recipes;
     const current = new Map(recipes.map(r => [r.id, r]));
     if (this.startId === undefined && recipes.length) {
-      this.startId = !this.browsed && current.has(next_recipe_id) ? next_recipe_id : null;
+      this.startId = !imports.length && !this.browsed && current.has(next_recipe_id) ? next_recipe_id : null;
     }
     for (const [id, choice] of this.excluded) {
       if (choice.revision !== current.get(id)?.revision) this.excluded.delete(id);
     }
     for (const id of this.plans.keys()) if (!current.has(id)) this.plans.delete(id);
+    if (sameList && !oldState && this.mode === 'add') return;
+    if (sameList && !this.mode && !this.turned && !oldState) {
+      if (afterSwipe) {
+        // Keep the same dish in view even if tiles were inserted or removed before it.
+        const row = this.card.querySelector('.row');
+        const tiles = Array.from(row?.children || []);
+        const anchor = tiles.find(tile => this.dishOffset(tile) >= row.scrollLeft - 1);
+        this.startId = anchor?.dataset.dish;
+      } else if (import_result && current.has(import_result.recipe_id)) {
+        this.startId = import_result.recipe_id;
+        this.importNote = import_result.exists ? this.t.exists : '';
+      }
+    }
     this.removed = this.turned && !current.has(this.turned);
     if (this.removed) this.turned = this.open = this.mode = null;
 
@@ -444,10 +597,15 @@ class NorishRecipesCard extends HTMLElement {
 
   draw(focus) {
     this.stopRowObserver();
+    this.stopFit?.();
+    this.stopFit = null;
     const r = this.recipes.find(x => x.id === this.open);
     if (!this.state && this.mode === 'cook' && r) this.releaseWake ??= keepScreenOn(this);
     else this.stopWake();
     if (this.state) {
+      this.moving = this.touching = false;
+      this.deferred = null;
+      clearTimeout(this.settleTimer);
       const retry = this.state === 'connection' ? `<br><button data-retry>${this.t.retry}</button>` : '';
       this.card.innerHTML = `<div class="empty" role="status">${this.t[this.state]}${retry}</div>`;
       return;
@@ -462,7 +620,7 @@ class NorishRecipesCard extends HTMLElement {
       const key = Object.keys(active.dataset)[0];
       if (key) focus = `[data-${key}="${CSS.escape(active.dataset[key])}"]`;
     }
-    this.card.innerHTML = !r ? this.browse() : this.mode === 'cook' ? this.cooking(r)
+    this.card.innerHTML = !r ? (this.mode === 'add' ? this.adding() : this.browse()) : this.mode === 'cook' ? this.cooking(r)
       : this.mode === 'plan' ? this.planning(r) : this.detail(r);
     const row = this.card.querySelector('.row');
     if (row) {
@@ -478,7 +636,11 @@ class NorishRecipesCard extends HTMLElement {
     const ul = this.card.querySelector('ul');
     if (ul) ul.scrollTop = y;
     const sheet = this.card.querySelector('.sheet');
-    if (sheet) {
+    if (sheet && this.mode === 'add') {
+      this.card.querySelector('.links').value = this.draft.text;
+      this.updateLinks();
+      this.stopFit = fitLinkForm(this.card, this.card.querySelector('.link-form'));
+    } else if (sheet) {
       sheet.scrollTop = scroll;
       sheet.querySelector('.days').scrollLeft = days;
       this.updatePlan();
@@ -487,10 +649,29 @@ class NorishRecipesCard extends HTMLElement {
     if (focus) this.card.querySelector(focus)?.focus({ preventScroll: true });
   }
 
+  trackSwipe(held = false) {
+    clearTimeout(this.settleTimer);
+    this.moving = true;
+    if (!held && !this.touching) this.settleTimer = setTimeout(() => {
+      this.moving = false;
+      if (this.deferred) this.updateCatalog(this.deferred, true);
+    }, 180);
+  }
+
   // Touch uses native scrolling and snap. Capture the mouse only on a real drag.
   mouseDrag(row) {
     let from = null, left = 0, moved = false;
     row.addEventListener('dragstart', e => e.preventDefault());
+    row.addEventListener('touchmove', () => {
+      this.touching = true;
+      this.trackSwipe(true);
+    }, { passive: true });
+    for (const event of ['touchend', 'touchcancel']) {
+      row.addEventListener(event, () => {
+        this.touching = false;
+        if (this.moving) this.trackSwipe();
+      }, { passive: true });
+    }
     row.addEventListener('pointerdown', e => {
       moved = false;
       if (e.pointerType !== 'mouse' || e.button) return;
@@ -500,6 +681,7 @@ class NorishRecipesCard extends HTMLElement {
       if (from === null || !(e.buttons & 1)) return;
       if (!moved && Math.abs(e.clientX - from) > 6) {
         moved = true;
+        this.trackSwipe(true);
         row.classList.add('drag');
         row.setPointerCapture(e.pointerId);
       }
@@ -515,6 +697,7 @@ class NorishRecipesCard extends HTMLElement {
       const to = dx < -40 ? Math.ceil(at) : dx > 40 ? Math.floor(at) : Math.round(at);
       row.scrollTo({ left: to * width, behavior: motion() });
       row.classList.remove('drag');
+      this.trackSwipe();
     };
     row.addEventListener('pointerup', end);
     row.addEventListener('pointercancel', end);
@@ -525,12 +708,18 @@ class NorishRecipesCard extends HTMLElement {
   }
 
   browse() {
-    if (!this.recipes.length) return `<div class="empty">${this.t.empty}</div>`;
-    return `<div class="top">
-      <div><h2>${this.t.title}</h2><span class="dim" role="status">${this.removed ? this.t.removed : this.t.count(this.recipes.length)}</span></div>
-      <div class="nav"><button data-step="-1" aria-label="${this.t.previous}">${BACK}</button>
-      <button data-step="1" aria-label="${this.t.next}">${BACK}</button></div></div>
-      <div class="row">${this.recipes.map(r => `
+    const failures = this.imports.filter(job => job.error).length;
+    const empty = !this.recipes.length && !this.imports.length;
+    const header = `<div class="top">
+      <div class="summary"><h2>${this.t.title}</h2>${failures
+        ? `<button class="dim error" data-errors>${this.t.failures(failures)}</button>`
+        : `<span class="dim" role="status">${this.removed ? this.t.removed : this.t.count(this.recipes.length)}</span>`}</div>
+      <div class="tools"><button class="plus" data-add-link aria-label="${this.t.addTitle}">${PLUS}${this.t.link}</button>
+      ${empty ? '' : `<div class="nav"><button data-step="-1" aria-label="${this.t.previous}">${BACK}</button>
+      <button data-step="1" aria-label="${this.t.next}">${BACK}</button></div>`}</div></div>
+      ${this.importNote ? `<div class="notice" role="status">${esc(this.importNote)}</div>` : ''}`;
+    if (empty) return `${header}<div class="empty">${this.t.empty}</div>`;
+    return `${header}<div class="row">${this.imports.map(job => this.importTile(job)).join('')}${this.recipes.map(r => `
         <div class="dish ${this.turned === r.id ? 'turned' : ''}" data-dish="${esc(r.id)}"><div class="flip">
           <button class="front" data-turn="${esc(r.id)}" style="${color(r)}" ${this.turned === r.id ? 'inert' : ''}>
             ${photo(r)}<div class="cap"><b>${esc(r.name)}</b><span>${esc(this.meta(r))}</span></div></button>
@@ -542,6 +731,97 @@ class NorishRecipesCard extends HTMLElement {
             <button class="act" data-open="${esc(r.id)}" data-mode="plan">${DATE}${this.t.plan}</button>
             <button class="act" data-open="${esc(r.id)}" data-mode="shop">${CART}${this.t.shop}</button>
           </div></div></div>`).join('')}</div>`;
+  }
+
+  importMessage(code) {
+    return importErrors.has(code) ? this.t[code] : this.t.failed;
+  }
+
+  importTile(job) {
+    return `<div class="dish" data-job="${esc(job.id)}"><div class="load">
+      <div class="info" role="status">
+        <h2>${job.error ? this.t.failedRecipe : this.t.loadingRecipe}</h2>
+        ${job.site ? `<p>${esc(job.site)}</p>` : ''}
+        <p>${esc(job.error ? this.importMessage(job.error) : this.t.loadingNote)}</p>
+      </div>
+      ${job.error ? `${job.retryable ? `<button class="act" data-again="${esc(job.id)}">${this.t.again}</button>` : ''}
+        <button class="act" data-discard="${esc(job.id)}">${this.t.discard}</button>`
+        : `<div class="run" role="progressbar" aria-label="${this.t.loadingRecipe}"><i></i></div>`}
+      </div></div>`;
+  }
+
+  adding() {
+    const ai = this.draft.forceAI;
+    return `<div class="link-form">
+      <div class="bar"><button class="back" data-back>${BACK}${this.t.back}</button></div>
+      <div class="sheet"><h2>${this.t.addTitle}</h2>
+      <textarea class="links" data-links inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="https://" aria-label="${this.t.linkLabel}"></textarea>
+      <p class="hint">${this.t.linkHint}</p>
+      ${window.isSecureContext && typeof navigator.clipboard?.readText === 'function'
+        ? `<button class="paste" data-paste>${this.t.paste}</button>` : ''}
+      <button class="ai" role="switch" aria-checked="${ai}" data-ai><span><b>${this.t.ai}</b>
+      <small>${ai ? this.t.aiOn : this.t.aiOff}</small></span><span class="sw"><i></i></span></button></div>
+      <div class="confirm"><button class="add" data-fetch></button><div class="msg error" role="status"></div></div></div>`;
+  }
+
+  updateLinks() {
+    const { text, error } = this.draft;
+    const n = findLinks(text).length;
+    const busy = pendingWrites.has(this.writeKey);
+    for (const control of this.card.querySelectorAll('[data-links],[data-ai],[data-paste]')) control.disabled = busy;
+    const button = this.card.querySelector('[data-fetch]');
+    button.disabled = busy || !n || n > MAX_LINKS;
+    button.textContent = busy ? this.t.busy : this.t.fetch(n);
+    this.card.querySelector('.msg').textContent = error || (n > MAX_LINKS ? this.t.import_limit
+      : text.trim() && !n ? this.t.noLink : '');
+  }
+
+  async pasteLinks() {
+    const field = this.card.querySelector('.links');
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!field.isConnected || field.disabled || !text.trim()) return;
+      field.value = [field.value, text].filter(Boolean).join('\n');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch {
+      if (field.isConnected) field.focus();
+    }
+  }
+
+  async fetchLinks() {
+    const draft = this.draft;
+    const key = this.writeKey;
+    const urls = findLinks(draft.text);
+    if (!urls.length || urls.length > MAX_LINKS || pendingWrites.has(key)) return;
+    draft.error = '';
+    setWriting(key, true);
+    try {
+      await this._hass.callWS({
+        type: 'norish/recipes/import', entity_id: this.target, urls, force_ai: draft.forceAI,
+      });
+      draft.sent = true;
+      draft.text = '';
+    } catch (error) {
+      draft.error = importErrors.has(error?.code) ? this.t[error.code] : this.t.uncertain;
+    } finally {
+      setWriting(key, false);
+    }
+  }
+
+  async changeImport(button, id, action) {
+    const target = this.target;
+    button.disabled = true;
+    try {
+      await this._hass.callWS({ type: 'norish/recipes/import_' + action, entity_id: target, job_id: id });
+    } catch (error) {
+      if (!this.state && this.target === target && !this.mode) {
+        this.importNote = this.importMessage(error?.code);
+        this.draw();
+      }
+    } finally {
+      button.disabled = false;
+    }
   }
 
   stopRowObserver() {
@@ -570,6 +850,7 @@ class NorishRecipesCard extends HTMLElement {
     row.onscroll = () => {
       if (!row.isConnected || !row.clientWidth || row.scrollLeft === this.x) return;
       this.x = row.scrollLeft;
+      if (!row.classList.contains('drag')) this.trackSwipe();
       // Resizing the popup can re-snap the same dish to a different pixel.
       if (!this.browsed && (!dish || Math.abs(this.x - this.dishOffset(dish)) > 1)) this.browsed = true;
     };
@@ -747,6 +1028,7 @@ class NorishRecipesCard extends HTMLElement {
   leave() {
     const mode = this.mode;
     this.open = this.mode = null;
+    if (mode === 'add') return this.draw('[data-add-link]');
     this.draw(`.turned [data-mode="${mode}"]`);
   }
 
@@ -781,7 +1063,37 @@ class NorishRecipesCard extends HTMLElement {
       row.scrollBy({ left: d.step * (row.firstElementChild.offsetWidth + 12), behavior: motion() });
       return;
     }
-    if ('turn' in d) return this.turn(d.turn);
+    if ('addLink' in d) {
+      this.browsed = true;
+      this.turned = null;
+      this.mode = 'add';
+      this.importNote = '';
+      if (!pendingWrites.has(this.writeKey)) Object.assign(this.draft, { sent: false, forceAI: preferAI });
+      return this.draw('.links');
+    }
+    if ('paste' in d) return this.pasteLinks();
+    if ('ai' in d) {
+      preferAI = this.draft.forceAI = !this.draft.forceAI;
+      button.setAttribute('aria-checked', preferAI);
+      button.querySelector('small').textContent = preferAI ? this.t.aiOn : this.t.aiOff;
+      return;
+    }
+    if ('fetch' in d) return this.fetchLinks();
+    if ('errors' in d) {
+      const tile = this.card.querySelector('[data-discard]')?.closest('.dish');
+      if (tile) {
+        this.alignDish(tile, motion());
+        tile.querySelector('button').focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (d.again) return this.changeImport(button, d.again, 'retry');
+    if (d.discard) return this.changeImport(button, d.discard, 'discard');
+    if ('turn' in d) {
+      this.importNote = '';
+      this.card.querySelector('.notice')?.remove();
+      return this.turn(d.turn);
+    }
     if (d.open) {
       this.open = d.open;
       this.mode = d.mode;

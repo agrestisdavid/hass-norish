@@ -689,6 +689,235 @@ def exercise_writes(page):
     assert page.evaluate("fixture.stops === fixture.subscriptions.length")
 
 
+def exercise_imports(page, options, touch):
+    """Use only local fixtures, including clipboard contents and progress events."""
+    page.set_viewport_size({"width": 390, "height": 680})
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("""() => {
+      document.documentElement.classList.add('dark');
+      Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+        async readText() { if (!fixture.clip) throw Error('denied'); return fixture.clip; }
+      }});
+      fixture.reject = false;
+      card.setConfig({height:600});
+      fixture.send([]);
+    }""")
+    host = page.locator(".bubble-pop-up")
+    field = host.locator("[data-links]")
+    ai = host.locator("[data-ai]")
+    fetch = host.locator("[data-fetch]")
+    plus = host.locator("[data-add-link]")
+    paste = host.locator("[data-paste]")
+    errors = host.locator("[data-errors]")
+
+    def screenshot(view):
+        if options.output and touch:
+            page.locator("ha-card").first.screenshot(
+                path=options.output / f"import-{view}.png"
+            )
+
+    def reachable(locator):
+        expect(locator).to_be_in_viewport(ratio=1)
+        assert locator.evaluate("""el => {
+          const box = el.getBoundingClientRect();
+          return el.contains(el.getRootNode().elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+        }""")
+
+    expect(host.locator(".empty")).to_contain_text("Noch keine")
+    plus.click()
+    expect(ai).to_have_attribute("aria-checked", "false")
+    expect(ai).to_contain_text("Videos")
+    expect(fetch).to_be_disabled()
+    paste.click()
+    expect(field).to_be_focused()
+    field.fill("Nur Text, kein Link. javascript:alert(1)")
+    expect(fetch).to_be_disabled()
+    field.fill(" ".join(f"https://site.invalid/{i}" for i in range(11)))
+    expect(fetch).to_be_disabled()
+    expect(host.locator(".msg")).to_contain_text("10 Links")
+    field.fill("Schau mal:https://rezepte.invalid/suppe.")
+    page.evaluate(
+        "fixture.clip = '(www.essen.invalid/dal) https://rezepte.invalid/suppe'"
+    )
+    paste.click()
+    expect(fetch).to_have_text("2 Rezepte holen")
+    ai.click()
+    expect(ai).to_have_attribute("aria-checked", "true")
+    field.fill(
+        "Zwei Ideen für morgen:\nhttps://rezepte.invalid/suppe\nwww.essen.invalid/dal"
+    )
+    expect(fetch).to_have_text("2 Rezepte holen")
+    text = field.input_value()
+    field.focus()
+    assert field.evaluate("""el => {
+      el.setSelectionRange(4, 7);
+      fixture.imports = [{id:'earlier', site:'example.invalid'}];
+      fixture.send();
+      fixture.complete('earlier','dish2');
+      return el.isConnected && el.getRootNode().activeElement === el && el.selectionStart === 4 && el.selectionEnd === 7;
+    }""")
+    expect(field).to_have_value(text)
+    expect(ai).to_have_attribute("aria-checked", "true")
+    page.evaluate("reopen()")
+    expect(field).to_have_value(text)
+    expect(ai).to_have_attribute("aria-checked", "true")
+    screenshot("form")
+    for height in (400, 500, 600):
+        page.set_viewport_size({"width": 352, "height": 650})
+        page.evaluate("height => card.setConfig({height})", height)
+        reachable(fetch)
+        field.focus()
+        # Simulate the smaller viewport left above an on-screen keyboard.
+        page.set_viewport_size({"width": 352, "height": 266})
+        reachable(fetch)
+        ai.scroll_into_view_if_needed()
+        reachable(ai)
+        reachable(fetch)
+        expect(field).to_have_value(text)
+    page.set_viewport_size({"width": 390, "height": 680})
+    page.evaluate("fixture.pause = true")
+    fetch.click()
+    page.evaluate("reopen()")
+    expect(fetch).to_be_disabled()
+    page.evaluate("""() => {
+        fixture.imports = [{id:'job1',site:'rezepte.invalid'}, {id:'job2',site:'essen.invalid'}];
+        fixture.send(); fixture.pause = false; fixture.finish();
+    }""")
+    assert page.evaluate("fixture.calls") == [
+        {
+            "type": "norish/recipes/import",
+            "entity_id": "todo.renamed",
+            "force_ai": True,
+            "urls": ["https://rezepte.invalid/suppe", "https://www.essen.invalid/dal"],
+        }
+    ]
+    expect(host.locator(".run")).to_have_count(2)
+    screenshot("running")
+    page.evaluate("""() => {
+      card.remove();
+      fixture.imports[0] = {...fixture.imports[0], error:'no_recipe', retryable:true};
+      reopen();
+      const other = makeCard(); other.id = 'other'; document.body.append(other);
+    }""")
+    expect(page.locator("#other [data-errors]")).to_have_text("1 Fehler")
+    page.evaluate("fixture.complete('job2', 'dish3')")
+    expect(host.locator("[data-dish=dish3]")).to_be_in_viewport(ratio=1)
+    expect(host.locator("[data-job=job1]")).not_to_be_in_viewport()
+    reachable(errors)
+    errors.click()
+    expect(host.locator(".load")).to_contain_text("kein Rezept gefunden")
+    reachable(host.locator("[data-again]"))
+    reachable(host.locator("[data-discard]"))
+    screenshot("error")
+    page.evaluate(
+        "document.querySelector('#other').remove(); card.setConfig({height:400})"
+    )
+    page.set_viewport_size({"width": 352, "height": 450})
+    reachable(plus)
+    reachable(errors)
+    assert host.locator(".top").evaluate(
+        "el => el.scrollWidth <= el.clientWidth && el.clientHeight < 90"
+    )
+    for action, button in (("retry", "again"), ("discard", "discard")):
+        control = host.locator(f"[data-{button}]")
+        reachable(control)
+        control.click()
+        assert page.evaluate("fixture.calls.at(-1)") == {
+            "type": f"norish/recipes/import_{action}",
+            "entity_id": "todo.renamed",
+            "job_id": "job1",
+        }
+    page.evaluate("""() => {
+      fixture.imports = [{id:'bad\"<img>',site:'<img onerror=alert()>',error:'<raw server text>'}];
+      fixture.send();
+    }""")
+    expect(host.locator(".load img, [data-again]")).to_have_count(0)
+    expect(host.locator(".load")).not_to_contain_text("raw server")
+    expect(host.locator(".load")).to_contain_text("<img onerror=alert()>")
+    page.evaluate("fixture.complete(fixture.imports[0].id,'dish2',true)")
+    expect(host.locator(".notice")).to_contain_text("schon")
+    expect(host.locator("[data-dish=dish2]")).to_be_in_viewport(ratio=1)
+    page.evaluate("Object.defineProperty(navigator,'clipboard',{value:undefined})")
+    plus.click()
+    expect(paste).to_have_count(0)
+    expect(field).to_have_value("")
+    expect(ai).to_have_attribute("aria-checked", "true")
+    page.evaluate("fixture.reject = true")
+    field.fill("https://cook.invalid/stew")
+    fetch.click()
+    expect(host.locator(".msg")).to_contain_text("Bestätigung")
+    expect(field).to_have_value("https://cook.invalid/stew")
+    field.press("Escape")
+    expect(plus).to_be_visible()
+    page.evaluate("card.hass = {...fixture.hass, language:'en'}")
+    for reason, label in (
+        ("no_recipe", "No recipe"),
+        ("timeout", "timed out"),
+        ("unreachable", "unreachable"),
+        ("video_disabled", "Video import"),
+        ("ai_disabled", "AI is not"),
+        ("conflict", "already importing"),
+    ):
+        page.evaluate(
+            "error => { fixture.imports = [{id:'j',site:'example.invalid',error}]; fixture.send(); }",
+            reason,
+        )
+        expect(host.locator(".load")).to_contain_text(label)
+    print(
+        "PASS: link form, clipboard, cursor, keyboard viewport, errors, safe translations, two cards, resume"
+    )
+
+
+def exercise_import_navigation(page):
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size({"width": 352, "height": 650})
+    page.evaluate(
+        "fixture.imports = [{id:'j',site:'example.invalid'}]; fixture.next='dish3'; reopen()"
+    )
+    row = page.locator(".row")
+    expect(page.locator("[data-job=j]")).to_be_in_viewport(ratio=1)
+    # Leave the scroller in place until the gesture ends; preserve the dish,
+    # not the pixel offset of a now-removed leading job tile.
+    assert row.evaluate("""el => {
+        el.scrollLeft = card.dishOffset(el.querySelector('[data-dish=dish1]'));
+        el.dispatchEvent(new Event('scroll'));
+        el.dispatchEvent(new Event('touchstart'));
+        el.dispatchEvent(new Event('touchmove'));
+        fixture.complete('j','dish4');
+        const held = el.isConnected;
+        el.dispatchEvent(new Event('touchend'));
+        return held;
+    }""")
+    expect(page.locator("[data-job=j]")).to_have_count(0)
+    expect(page.locator("[data-dish=dish1]")).to_be_in_viewport(ratio=1)
+    page.locator("[data-dish=dish1] .front").click()
+    page.evaluate(
+        "fixture.imports = [{id:'j'}]; fixture.send(); fixture.complete('j','dish4')"
+    )
+    expect(page.locator(".turned[data-dish=dish1]")).to_be_in_viewport(ratio=1)
+    page.locator(".turned [data-mode=plan]").click()
+    assert page.locator("[data-date]").evaluate("""el => {
+        fixture.imports = [{id:'j'}]; fixture.send(); fixture.complete('j','dish2');
+        return el.isConnected;
+    }""")
+    page.locator(".back").click()
+    page.locator(".turned .turn").click()
+    page.locator("[data-add-link]").click()
+    expect(page.locator("[data-ai]")).to_have_attribute("aria-checked", "false")
+    page.locator("[data-links]").fill("https://draft.invalid")
+    page.evaluate("""() => {
+        card.remove(); const now = Date.now(); Date.now = () => now + 30*60*1000; reopen();
+    }""")
+    expect(page.locator("[data-dish=dish3]")).to_be_in_viewport(ratio=1)
+    page.locator("[data-add-link]").click()
+    expect(page.locator("[data-links]")).to_have_value("")
+    print(
+        "PASS: imports during swipe, flip, planning, page reset, draft expiry and planned start"
+    )
+
+
 def run(browser, options, touch):
     width = 400 if touch else 820
     name = "phone" if touch else "kiosk"
@@ -860,6 +1089,8 @@ def run(browser, options, touch):
         exercise_start(page, *size)
     exercise_recreation(page)
     exercise_writes(page)
+    exercise_imports(page, options, touch)
+    exercise_import_navigation(page)
     assert not errors, errors
     context.close()
     print(

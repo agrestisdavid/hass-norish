@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components import norish
 from custom_components.norish import coordinator as api
+from custom_components.norish import imports as jobs
 from custom_components.norish import sensor
 from custom_components.norish import websocket as ws
 from custom_components.norish.calendar import NorishCalendar
@@ -1042,4 +1043,326 @@ async def test_module_registration(coordinator):
             "norish/recipes/add",
             "norish/recipes/plan",
             "norish/recipes/subscribe",
+            "norish/recipes/import",
+            "norish/recipes/import_retry",
+            "norish/recipes/import_discard",
         }
+
+
+@pytest.fixture
+def imports(coordinator, monkeypatch):
+    """Use the real queue and tRPC encoding but no network or live HA."""
+    monkeypatch.setattr(jobs, "MIN_POLL_INTERVAL", 0)
+    monkeypatch.setattr(jobs, "async_dispatcher_send", MagicMock())
+    coordinator.config_entry.async_create_background_task.side_effect = (
+        lambda hass, coro, name, **kwargs: asyncio.create_task(coro)
+    )
+    session = MagicMock()
+    monkeypatch.setattr(jobs, "async_get_clientsession", lambda _: session)
+    replies = []
+
+    def request(method, url, **kwargs):
+        reply = replies.pop(0)
+        context = MagicMock()
+        if isinstance(reply, BaseException):
+            context.__aenter__.side_effect = reply
+        else:
+            response = context.__aenter__.return_value
+            response.status, batch = (
+                reply if isinstance(reply, tuple) else (200, [result(reply)])
+            )
+            response.headers = {"Retry-After": "120"}
+            response.json = AsyncMock(return_value=batch)
+        return context
+
+    session.request.side_effect = request
+    return coordinator.imports, session.request, replies
+
+
+LINK = "https://www.example.invalid/dinner?private=never-echo"
+QUEUED = {"status": "queued", "recipeId": "job"}
+DONE = {"status": "completed", "recipe": {"id": "a"}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "file:///etc",
+        "javascript:alert(1)",
+        "data:,hi",
+        "ftp://site.invalid",
+        "https:///",
+        "https://name:password@site.invalid",
+        "https://[",
+        "http://x:70000",
+        "https://x/\n",
+        "https://x\\@site.invalid",
+        "https://x/" + "a" * 2048,
+    ],
+)
+def test_invalid_import_url(imports, bad):
+    queue, request, _ = imports
+    assert queue.start([bad], False) == "invalid_url"
+    assert queue.snapshot() == []
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_import_commands_and_subscription(coordinator, plan, imports):
+    queue, request, replies = imports
+    connection, msg = plan
+    hass = coordinator.hass
+    command = {
+        "id": 12,
+        "entity_id": msg["entity_id"],
+        "urls": [LINK, LINK],
+        "force_ai": True,
+    }
+    replies.extend([QUEUED, {"status": "waiting"}, {"status": "active"}, DONE, DETAIL])
+    subscribers = []
+    jobs.async_dispatcher_send.side_effect = lambda *_: [fn() for fn in subscribers]
+    with patch.object(ws, "async_dispatcher_connect") as connect:
+        for lang in ("en", "de"):
+            ws.subscribe(
+                hass,
+                connection,
+                {
+                    "id": len(subscribers) + 1,
+                    "language": lang,
+                    "entity_id": msg["entity_id"],
+                },
+            )
+            subscribers.append(connect.call_args.args[2])
+        connection.user.permissions.check_entity.side_effect = lambda _, policy: (
+            policy == "read"
+        )
+        for action in (ws.import_recipes, ws.retry_import, ws.discard_import):
+            action(hass, connection, command)
+            connection.send_error.assert_called_with(
+                12, "invalid_target", "No accessible Norish shopping list."
+            )
+        assert queue.snapshot() == []
+        connection.user.permissions.check_entity.side_effect = None
+        ws.import_recipes(hass, connection, command)
+        connection.send_result.assert_called_with(12)
+        (job,) = queue.snapshot()
+        assert job["site"] == "example.invalid" and not job["error"]
+        assert connection.send_event.call_args.args[1]["imports"] == [job]
+        assert queue.start([LINK], False) == "import_duplicate"
+        assert not queue.change(job["id"], retry=False)
+        assert (
+            api.NorishCoordinator(
+                hass, coordinator.config_entry, "https://example.invalid", ""
+            ).imports.snapshot()
+            == []
+        )
+        await queue._task
+        assert not replies and not queue.snapshot()
+        assert coordinator.recipes["a"].name == "Soup"
+        assert "imports" not in coordinator.data
+        assert "never-echo" not in str(connection.send_event.call_args_list)
+        assert connection.send_event.call_count == 6
+        for call in connection.send_event.call_args_list[-2:]:
+            event = call.args[1]
+            assert event["import_result"] == {
+                "recipe_id": "a",
+                "id": job["id"],
+                "exists": False,
+            }
+            assert event["recipes"][0]["id"] == "a"
+        subscribers[0]()
+        assert connection.send_event.call_count == 6
+        ws.subscribe(
+            hass, connection, {"id": 3, "language": "en", "entity_id": msg["entity_id"]}
+        )
+        assert "import_result" not in connection.send_event.call_args.args[1]
+    assert [c.args[0] for c in request.call_args_list] == [
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+    ]
+    first, status, *_, detail = request.call_args_list
+    assert first.kwargs["json"] == {"0": {"json": {"url": LINK, "forceAI": True}}}
+    assert first.args[1].endswith("recipes.importFromUrl?batch=1")
+    assert status.args[1].endswith("recipes.importStatus?batch=1")
+    assert json.loads(status.kwargs["params"]["input"])["0"]["json"] == {
+        "recipeId": "job",
+        "wait": jobs.STATUS_WAIT,
+    }
+    assert 0 < jobs.STATUS_WAIT < status.kwargs["timeout"].total
+    assert detail.args[1].endswith("recipes.get?batch=1")
+    assert json.loads(detail.kwargs["params"]["input"])["0"]["json"] == {"id": "a"}
+    assert all(c.kwargs["allow_redirects"] is False for c in request.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_import_serial_errors_and_retry(coordinator, plan, imports, caplog):
+    queue, request, replies = imports
+    connection, msg = plan
+
+    def rpc_error(code, message):
+        return [
+            {"error": {"json": {"data": {"code": code}, "message": message + LINK}}}
+        ]
+
+    replies.extend(
+        [
+            (200, rpc_error("CONFLICT", "duplicate")),
+            (412, rpc_error("PRECONDITION_FAILED", "Video import is disabled")),
+            (200, rpc_error("PRECONDITION_FAILED", "AI is not configured")),
+            QUEUED,
+            {"status": "failed", "error": "No recipe found " + LINK},
+            QUEUED,
+            {"status": "failed", "error": "Failed to fetch " + LINK},
+            QUEUED,
+            {"status": "failed", "error": "timed out " + LINK},
+            QUEUED,
+            {"status": "failed", "error": LINK},
+            {"status": "exists", "recipeId": msg["recipe_id"]},
+        ]
+    )
+    assert queue.start([LINK] * 11, False) == "import_limit"
+    assert queue.start(["bad link", *[LINK + str(i) for i in range(8)]], False) is None
+    assert queue.start([LINK, LINK + "x"], False) == "import_limit"
+    await queue._task
+    assert not replies
+    assert [j["error"] for j in queue.snapshot()] == [
+        "invalid_url",
+        "conflict",
+        "video_disabled",
+        "ai_disabled",
+        "no_recipe",
+        "unreachable",
+        "timeout",
+        "failed",
+    ]
+    assert (
+        queue.last_result["exists"]
+        and queue.last_result["recipe_id"] == msg["recipe_id"]
+    )
+    assert "never-echo" not in caplog.text + str(queue.snapshot())
+    job = queue.snapshot()[-1]
+    command = {"id": 10, "entity_id": msg["entity_id"], "job_id": job["id"]}
+    replies.extend([QUEUED, {"status": "failed", "error": "No recipe"}])
+    ws.retry_import(coordinator.hass, connection, command)
+    assert not queue.change(job["id"], retry=True)
+    await queue._task
+    assert request.call_args_list[-2].kwargs["json"]["0"]["json"] == {
+        "url": LINK + "6",
+        "forceAI": False,
+    }
+    assert queue.snapshot()[-1]["error"] == "no_recipe"
+    ws.discard_import(coordinator.hass, connection, command)
+    assert len(queue.snapshot()) == 7
+    ws.retry_import(coordinator.hass, connection, command)
+    assert connection.send_error.call_args.args[1] == "invalid_job"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        TimeoutError(),
+        (502, []),
+        (200, []),
+        {"status": "queued"},
+        {"recipeId": "bad", "status": "maybe"},
+    ],
+)
+async def test_ambiguous_import_never_resubmitted(imports, reply):
+    queue, request, replies = imports
+    replies.append(reply)
+    queue.start([LINK], False)
+    await queue._task
+    (job,) = queue.snapshot()
+    assert job["error"] == "uncertain" and not job["retryable"]
+    assert not queue.change(job["id"], retry=True)
+    assert queue.change(job["id"], retry=False)
+    request.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_import_cooldown_and_read_only_retries(coordinator, imports):
+    queue, request, replies = imports
+    replies.extend([QUEUED, (429, []), (404, []), DONE, (500, []), DETAIL])
+    queue.start([LINK, LINK + "b"], False)
+    await queue._task
+    first, other = queue.snapshot()
+    assert first["error"] == other["error"] == "rate_limit"
+    assert coordinator._cooldown_active() and request.call_count == 2
+    coordinator._cooldown_until = None
+    for error in ("not_found", "refresh_failed", None):
+        assert queue.change(first["id"], retry=True)
+        await queue._task
+        if error:
+            assert queue.snapshot()[0]["error"] == error
+    assert queue.snapshot() == [other]
+    assert [c.args[0] for c in request.call_args_list] == [
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+    ]
+    assert "a" in coordinator.recipes
+
+
+@pytest.mark.asyncio
+async def test_full_import_detail_survives_older_poll(coordinator, imports):
+    """An in-flight empty recipes.list must not remove the just-imported recipe."""
+    queue, request, replies = imports
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def poll(_calls):
+        entered.set()
+        await finish.wait()
+        return core(page())
+
+    coordinator._fetch_trpc_batch = poll
+    coordinator._cache_image = AsyncMock(side_effect=TimeoutError())
+    ongoing = asyncio.create_task(coordinator._async_update_data())
+    await entered.wait()
+    replies.extend([QUEUED, {"status": "completed", "recipe": {**DETAIL, **SUMMARY}}])
+    queue.start([LINK], False)
+    await asyncio.sleep(0)
+    finish.set()
+    await asyncio.gather(ongoing, queue._task)
+    assert request.call_count == 2  # no redundant recipes.get or full poll
+    assert queue.snapshot() == []
+    assert coordinator.recipes["a"].name == "Soup"
+    assert coordinator._pending_images == {"a"}
+
+
+@pytest.mark.asyncio
+async def test_import_respects_existing_cooldown(coordinator, imports):
+    queue, request, _ = imports
+    coordinator._cooldown_until = dt_util.utcnow() + timedelta(minutes=5)
+    queue.start([LINK], False)
+    await queue._task
+    request.assert_not_called()
+    assert queue.snapshot()[0]["error"] == "rate_limit"
+
+
+@pytest.mark.asyncio
+async def test_import_deadline_and_unload(coordinator, imports, monkeypatch):
+    queue, request, replies = imports
+    monkeypatch.setattr(jobs, "IMPORT_TIMEOUT", 0.05)
+    monkeypatch.setattr(jobs, "MIN_POLL_INTERVAL", 10)
+    replies.extend([QUEUED, {"status": "active"}, {"status": "waiting"}])
+    queue.start([LINK], False)
+    await queue._task
+    (job,) = queue.snapshot()
+    assert job["error"] == "timeout"
+    monkeypatch.setattr(jobs, "IMPORT_TIMEOUT", 300)
+    assert queue.change(job["id"], retry=True)
+    await asyncio.sleep(0)
+    assert not replies and request.call_args.args[0] == "GET"
+    hass = coordinator.hass
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    with patch.object(norish, "notify_cards"):
+        assert await norish.async_unload_entry(hass, coordinator.config_entry)
+    assert queue._task.cancelled() and queue.snapshot() == []
+    assert not hass.data["norish"]

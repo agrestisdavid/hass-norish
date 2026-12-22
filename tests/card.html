@@ -35,12 +35,20 @@ body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-co
     calls: [], subscriptions: [], listeners: new Map(), stops: 0, reject: true, recipes,
     catalog(entity_id, items, status) {
       return {recipes: structuredClone(items), status, entity_id,
-              ...(this.next && {next_recipe_id: this.next})};
+              ...(this.next && {next_recipe_id: this.next}),
+              ...(this.imports && {imports: structuredClone(this.imports)}),
+              ...(this.result && {import_result: this.result})};
     },
     send(items = recipes, status = 'ready') {
       for (const [callback, entity_id] of this.listeners) {
         callback(this.catalog(entity_id, items, status));
       }
+    },
+    complete(id, recipe_id, exists = false) {
+      this.imports = this.imports.filter(job => job.id !== id);
+      this.result = {id, recipe_id, exists};
+      this.send();
+      delete this.result;
     },
     hass: {
       language: 'de',

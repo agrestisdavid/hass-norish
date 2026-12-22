@@ -50,11 +50,12 @@ Add **Norish – Recipes** from the dashboard card picker. The German/English ca
 
 Without a saved view, the card scrolls to the next visible recipe in the seven-day Week Planner, skipping notes without a recipe. If there is no plan or that recipe is missing from the catalog, it starts at the first dish. Plan changes never move an open card.
 
+- **+ Link:** Paste a recipe page, video URL or shared text with up to 10 links. Norish processes them one at a time, even if you close the popup. **Always read with AI** is off by default and remembered until page reload. With it off, Norish still uses AI when needed and for videos. AI and video imports require the corresponding features in Norish.
 - **Cook now:** Swipe through the steps or use Back/Next. Open Ingredients without losing your place. On supported HTTPS pages the card requests a screen wake lock while cooking and visible.
 - **Cook later:** Pick today or a future date and a meal slot. The card adds the recipe to the Norish calendar and refreshes Home Assistant. If confirmation fails, check Norish before trying again; the card never retries the write automatically.
 - **To shopping list:** Select ingredients. One request adds them with their original amounts and units. If it fails, the selection stays checked.
 
-Planning and shopping both require read and control permissions on the selected Norish to-do list.
+Importing, planning and shopping require read and control permissions on the selected Norish to-do list. Cards for the same integration entry share import progress and errors. Tap the error count to retry or discard failed items. If the result is uncertain, check Norish first. The queue is held in memory (up to 10 pending or failed items per integration entry) and clears on integration reload or restart.
 
 ```yaml
 type: custom:norish-recipes-card
@@ -72,7 +73,7 @@ height: "clamp(400px, 100dvh - 216px, 600px)"
 
 Use a length such as `32rem` or `75dvh`, or combine lengths with `calc()`, `min()`, `max()` or `clamp()`. Percentages, keywords such as `auto` and substitutions such as `var()` are not supported. Allow at least 400 px for the controls. With a CSS height, Home Assistant's layout estimates use 560 px; the browser resolves the actual height.
 
-**Reopening a popup:** When the card is removed, the next card for the same resolved list can resume its dish, mode, cooking step, ingredient view, shopping selection and meal plan form. This works for 30 minutes on the same page, so a short interruption doesn't lose your place and a later visit won't restart cooking. Reloading the page clears this in-memory state. Using the top Back or Exit button, or finishing with Done, leaves that mode closed. Cards already on screen keep their own views. In-flight writes are not replayed. A changed recipe resets the shopping selection; a removed recipe closes the view.
+**Reopening a popup:** When the card is removed, the next card for the same resolved list can resume its dish, mode, cooking step, ingredient view, shopping selection, meal plan form and unsent link text. This works for 30 minutes on the same page, so a short interruption doesn't lose your place and a later visit won't restart cooking. Reloading the page clears this in-memory state. Using the top Back or Exit button, or finishing with Done, leaves that mode closed. Cards already on screen keep their own views. In-flight writes are not replayed. A changed recipe resets the shopping selection; a removed recipe closes the view.
 
 **Theme overrides:** Set these CSS custom properties on the card or a parent. Primary buttons and selected days and meals still use the Home Assistant primary color.
 
