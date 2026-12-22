@@ -379,14 +379,18 @@ function takeWish(apply) {
   return !!wish && apply(wish.id);
 }
 
-// The same navigation as Home Assistant's navigate action, same origin only.
-function navigate(path) {
-  if (typeof path !== 'string' || !/^[#/]/.test(path)) return;
+// A navigation_path within Home Assistant, or null.
+function destination(path) {
+  if (typeof path !== 'string' || !/^[#/]/.test(path)) return null;
   try {
     const url = new URL(path, location.href);
-    if (url.origin !== location.origin) return;
-    history.pushState(null, '', url.href);
-  } catch { return; }
+    return url.origin === location.origin ? url : null;
+  } catch { return null; }
+}
+
+// The same navigation as Home Assistant's navigate action.
+function navigate(url) {
+  history.pushState(null, '', url.href);
   window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false }, composed: true }));
 }
 
@@ -397,10 +401,15 @@ function openRecipe(event) {
   if (typeof id === 'number' && Number.isFinite(id)) id = String(id);
   // A newer tap always replaces an older, unused request.
   wish = typeof id === 'string' && id.trim() ? { id: id.trim(), until: Date.now() + OPEN_MS } : null;
-  let taken = false;
-  for (const card of liveCards) if (takeWish(id => card.receiveWish(id))) taken = true;
-  if (taken) wish = null;
-  navigate(request.navigation_path);
+  const url = destination(request.navigation_path);
+  // Another view: cards here are about to go. Keep the request for the card
+  // that mounts there; a hash on this view (a popup) still uses cards here.
+  if (!url || url.pathname === location.pathname) {
+    let taken = false;
+    for (const card of liveCards) if (takeWish(id => card.receiveWish(id))) taken = true;
+    if (taken) wish = null;
+  }
+  if (url) navigate(url);
 }
 
 class NorishRecipesCard extends HTMLElement {

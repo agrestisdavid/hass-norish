@@ -695,6 +695,34 @@ def exercise_wish(page, width, height):
         [["#kochen", False]],
         "/tests/card.html",
     ]
+    # The same view written as a full path still uses the card on the page.
+    page.evaluate(
+        "tap({recipe_id: 'dish1', navigation_path: '/tests/card.html#kochen'})"
+    )
+    at(1)
+
+    # Another view: the loaded source card here must not take the request.
+    row.locator("[data-dish=dish0] .front").click()
+    cook.click()
+    page.locator(".next").click()
+    page.wait_for_function("wake.requests > wake.releases")
+    page.evaluate("""() => {
+        moves.length = 0;
+        tap({recipe_id: 'dish4', navigation_path: '/tests/essen#kochen'});
+        fixture.send();
+    }""")
+    expect(page.locator(".step")).to_contain_text("Schritt 2 von 4")
+    assert page.evaluate("[moves, location.pathname]") == [
+        [["#kochen", False]],
+        "/tests/essen",
+    ]
+    # The target view mounts its card only after the navigation.
+    page.evaluate("fixture.next = 'dish2'; reopen()")
+    at(4)
+    released()
+    # Used exactly once: a later card follows the plan again.
+    page.evaluate("reopen()")
+    at(2)
     page.evaluate("card.remove()")
     released()
     assert page.evaluate("fixture.calls") == []
