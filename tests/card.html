@@ -82,6 +82,20 @@ body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-co
     window.card = makeCard(config);
     shadow.append(card);
   }
+  // Like Home Assistant's fire-dom-event action, sent from a card in another shadow root.
+  function tap(request, key = 'norish-recipes-card') {
+    let source = document.querySelector('#tapper');
+    if (!source) {
+      source = document.createElement('div');
+      source.id = 'tapper';
+      source.hidden = true;
+      source.attachShadow({mode:'open'}).innerHTML = '<button></button>';
+      document.body.append(source);
+    }
+    source.shadowRoot.querySelector('button').dispatchEvent(new CustomEvent('ll-custom', {
+      bubbles: true, composed: true, detail: {action: 'fire-dom-event', [key]: request},
+    }));
+  }
   window.card = makeCard();
   const popup = document.createElement('div');
   popup.className = 'bubble-pop-up is-popup-opened';

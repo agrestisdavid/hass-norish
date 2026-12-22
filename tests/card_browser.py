@@ -551,6 +551,158 @@ def exercise_start(page, width, height):
     print(f"PASS: planned start {width}x{height}, loading, last, swipe, resume, expiry")
 
 
+def exercise_wish(page, width, height):
+    """A fire-dom-event request shows one dish once, before or after the card exists."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("""() => {
+        popup.style.cssText = 'max-width:520px; height:calc(100dvh - 216px); overflow:hidden; margin-block:92px';
+        fixture.next = 'dish2';
+        reopen({height: 'clamp(400px, 100dvh - 216px, 600px)'});
+    }""")
+    row = page.locator(".row")
+    cook = page.locator(".turned [data-mode=cook]")
+
+    def at(index):
+        dish = row.locator(f"[data-dish=dish{index}]")
+        expect(dish).to_be_in_viewport(ratio=1)
+        if index != 4:
+            assert abs(dish.bounding_box()["x"] - row.bounding_box()["x"] - 16) < 1
+        # The front of the dish: no back side, cooking mode or link form.
+        expect(page.locator(".turned, .step, .back, [data-links]")).to_have_count(0)
+
+    def released():
+        page.wait_for_function("wake.requests === wake.releases")
+
+    at(2)
+    # Before the card exists, while its catalog is still loading.
+    page.evaluate(
+        "card.remove(); tap({recipe_id: 'dish3'}); fixture.loading = true; reopen()"
+    )
+    expect(page.locator(".empty")).to_contain_text("geladen")
+    page.evaluate("fixture.loading = false; fixture.send()")
+    at(3)
+    # Used once: the next card follows the plan again.
+    page.evaluate("reopen()")
+    at(2)
+    # Bubble Card detaches a closed popup and attaches the same card again.
+    page.evaluate(
+        "popup.remove(); tap({recipe_id: 'dish1'}); document.body.append(popup)"
+    )
+    at(1)
+    page.evaluate("popup.remove(); document.body.append(popup)")
+    at(2)
+
+    # It beats a remembered cooking view, which is not restored afterwards.
+    row.locator("[data-dish=dish0] .front").click()
+    cook.click()
+    page.locator(".next").click()
+    page.wait_for_function("wake.requests > wake.releases")
+    page.evaluate("card.remove(); tap({recipe_id: 'dish4'}); reopen()")
+    at(4)
+    released()
+    requests = page.evaluate("wake.requests")
+    page.evaluate("reopen()")
+    at(2)
+
+    # A card on the page jumps, even while cooking or showing a back side.
+    row.locator("[data-dish=dish0] .front").click()
+    cook.click()
+    page.wait_for_function("n => wake.requests > n", arg=requests)
+    page.evaluate("tap({recipe_id: 'dish3'})")
+    at(3)
+    released()
+    row.locator("[data-dish=dish1] .front").click()
+    expect(page.locator(".turned")).to_have_count(1)
+    page.evaluate("tap({recipe_id: 'dish2'})")
+    at(2)
+    # Also a mounted popup that is still hidden; it is used up there.
+    page.evaluate("popup.hidden = true; tap({recipe_id: 'dish1'})")
+    page.evaluate("popup.hidden = false")
+    at(1)
+    page.evaluate("fixture.next = 'dish3'; reopen()")
+    at(3)
+    # A catalog held back during a swipe is applied first.
+    assert page.evaluate("""() => {
+        card.trackSwipe(true);
+        recipes[0].name = 'Neues Curry'; recipes[0].revision = '2:new'; fixture.send();
+        const held = !!card.deferred;
+        tap({recipe_id: 'dish0'});
+        return held && !card.deferred && !card.moving;
+    }""")
+    at(0)
+    expect(row.locator("[data-dish=dish0] .cap b")).to_have_text("Neues Curry")
+
+    # Unknown recipes leave a card as it is, or as it would start anyway.
+    page.evaluate("tap({recipe_id: 'missing'})")
+    at(0)
+    row.locator("[data-dish=dish0] .front").click()
+    cook.click()
+    page.locator(".next").click()
+    page.evaluate("card.remove(); tap({recipe_id: 'missing'}); reopen()")
+    expect(page.locator(".step")).to_contain_text("Schritt 2 von 4")
+    page.locator(".back").click()
+    page.locator(".turned .turn").click()
+    page.evaluate("card.remove(); tap({recipe_id: 'missing'}); reopen()")
+    at(0)
+
+    # A newer tap without a recipe cancels an unused one.
+    page.evaluate("""() => {
+        card.remove();
+        const now = Date.now();
+        Date.now = () => now + 30 * 60 * 1000;
+        tap({recipe_id: 'dish4'});
+        tap({recipe_id: null});
+        fixture.next = 'dish1';
+        reopen();
+    }""")
+    at(1)
+    # Still valid after 9 seconds, expired after 10 seconds.
+    page.evaluate("""() => {
+        card.remove();
+        tap({recipe_id: 'dish4'});
+        const now = Date.now();
+        Date.now = () => now + 9 * 1000;
+        reopen();
+    }""")
+    at(4)
+    page.evaluate("""() => {
+        card.remove();
+        tap({recipe_id: 'dish4'});
+        const now = Date.now();
+        Date.now = () => now + 10 * 1000;
+        fixture.next = 'dish3';
+        reopen();
+    }""")
+    at(3)
+
+    # Optional navigation in the same action, same origin only.
+    page.evaluate("""() => {
+        window.moves = [];
+        window.addEventListener('location-changed', e => moves.push([location.hash, e.detail.replace]));
+        tap({recipe_id: 'dish0'}, 'browser_mod');
+        for (const navigation_path of ['https://evil.invalid/#kochen', '//evil.invalid/#kochen',
+                                       'javascript:alert(1)', 'kochen', 42]) {
+            tap({recipe_id: 'dish1', navigation_path});
+        }
+    }""")
+    at(1)
+    assert page.evaluate("moves") == []
+    page.evaluate("tap({recipe_id: 'dish0', navigation_path: '#kochen'})")
+    at(0)
+    assert page.evaluate("[moves, location.pathname]") == [
+        [["#kochen", False]],
+        "/tests/card.html",
+    ]
+    page.evaluate("card.remove()")
+    released()
+    assert page.evaluate("fixture.calls") == []
+    print(
+        f"PASS: open request {width}x{height}, before/after card, used once, expiry, unknown, navigation"
+    )
+
+
 def exercise_recreation(page):
     """Only a detached view transfers, and only after a fresh catalog."""
     page.goto("https://card.invalid/tests/card.html?popup")
@@ -1087,6 +1239,7 @@ def run(browser, options, touch):
     for size in sizes:
         exercise_popup(page, options, touch, *size)
         exercise_start(page, *size)
+        exercise_wish(page, *size)
     exercise_recreation(page)
     exercise_writes(page)
     exercise_imports(page, options, touch)

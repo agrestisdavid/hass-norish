@@ -75,6 +75,31 @@ Use a length such as `32rem` or `75dvh`, or combine lengths with `calc()`, `min(
 
 **Reopening a popup:** When the card is removed, the next card for the same resolved list can resume its dish, mode, cooking step, ingredient view, shopping selection, meal plan form and unsent link text. This works for 30 minutes on the same page, so a short interruption doesn't lose your place and a later visit won't restart cooking. Reloading the page clears this in-memory state. Using the top Back or Exit button, or finishing with Done, leaves that mode closed. Cards already on screen keep their own views. In-flight writes are not replayed. A changed recipe resets the shopping selection; a removed recipe closes the view.
 
+**Open a dish from another card:** Any card with a `tap_action` can ask the recipe card to show one recipe, for example a meal from the Week Planner's `week_data` (`recipe_id`). Use Home Assistant's `fire-dom-event` action with a `norish-recipes-card` object:
+
+```yaml
+tap_action:
+  action: fire-dom-event
+  norish-recipes-card:
+    recipe_id: "abc123"          # recipe_id from sensor.norish_week_planner
+    navigation_path: "#kochen"   # optional: also open the popup that holds the card
+```
+
+Recipe cards already on the page, including a hidden popup, jump to the dish. If there is none yet, the next card to load its recipes, such as the one in the popup, starts there. The dish is shown from the front, without cooking mode or a screen wake lock. The request beats a remembered view and the next planned dish, is used once and expires after 10 seconds; after that the card behaves as before. An unknown `recipe_id` leaves an open card as it is and lets a new card start as usual. A request without a `recipe_id` cancels an unused one. `navigation_path` works like the `navigate` action and accepts only paths within Home Assistant, such as `#kochen` or `/lovelace/food#kochen`; you can also leave it out and navigate yourself after firing the event.
+
+To fill in the recipe from the plan, use a card with templates in actions, such as [button-card](https://github.com/custom-cards/button-card):
+
+```yaml
+type: custom:button-card
+entity: sensor.norish_week_planner
+name: "[[[ return entity.attributes.week_data?.[0]?.meals?.[0]?.name ?? '' ]]]"
+tap_action:
+  action: fire-dom-event
+  norish-recipes-card:
+    recipe_id: "[[[ return entity.attributes.week_data?.[0]?.meals?.[0]?.recipe_id ?? '' ]]]"
+    navigation_path: "#kochen"
+```
+
 **Theme overrides:** Set these CSS custom properties on the card or a parent. Primary buttons and selected days and meals still use the Home Assistant primary color.
 
 | Property | Applies to | Default |

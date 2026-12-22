@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-22
+
+### Added
+- Open the recipe card at a specific dish from another card, for example a meal in a
+  week plan: Home Assistant's `fire-dom-event` action with
+  `norish-recipes-card: {recipe_id: ...}`. Cards on the page jump to the dish; otherwise
+  the next card to load, such as one in a popup, starts there. The request is used once
+  and expires after 10 seconds.
+- Optional `navigation_path` in the same request, for example `"#kochen"` to open a
+  Bubble Card popup with a single tap action.
+
 ## [1.11.0] - 2026-12-22
 
 ### Added
