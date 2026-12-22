@@ -23,9 +23,9 @@ h2{margin:0;overflow-wrap:anywhere;font-size:22px;font-weight:500;line-height:1.
 .copy{flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;margin:2px;overflow-wrap:anywhere}
 .copy h2{font-size:20px}
 .copy p{margin:8px 0 0;color:var(--secondary-text-color);font-size:15px;line-height:1.45;white-space:pre-line}
-.turn{flex:none;align-self:flex-end;width:48px;height:48px;margin-right:-6px;display:grid;place-items:center;border-radius:50%;color:var(--secondary-text-color)}
-.act{flex:none;display:grid;grid-template-columns:28px minmax(0,1fr);overflow-wrap:anywhere;gap:14px;align-items:center;min-height:64px;margin-top:10px;padding:0 16px;border-radius:10px;font-size:17px;font-weight:500;background:var(--card-background-color)}
-.act svg{color:var(--primary-color)}
+.turn{flex:none;align-self:flex-end;width:48px;height:48px;margin-right:-6px;display:grid;place-items:center;border-radius:50%;color:var(--norish-accent-text-color,var(--secondary-text-color))}
+.act{flex:none;display:grid;grid-template-columns:28px minmax(0,1fr);overflow-wrap:anywhere;gap:14px;align-items:center;min-height:64px;margin-top:10px;padding:0 16px;border-radius:10px;font-size:17px;font-weight:500;background:var(--norish-secondary-button-background,var(--card-background-color))}
+.act svg{color:var(--norish-accent-text-color,var(--primary-color))}
 .act.main{background:var(--primary-color);color:var(--text-primary-color)}.act.main svg{color:inherit}
 @container (max-height:500px){
  .rear{padding:4px 10px 10px}.turn{height:42px;width:42px}
@@ -36,26 +36,30 @@ h2{margin:0;overflow-wrap:anywhere;font-size:22px;font-weight:500;line-height:1.
 @media (prefers-reduced-motion:reduce){.flip{transition:none}}
 .sheet{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px}
 .confirm{flex:none;padding:0 16px 10px}
-.sheet h3{margin:20px 0 10px;font-size:16px;font-weight:500}
+.sheet h3{margin:20px 0 10px;font-size:16px;font-weight:500;color:var(--norish-accent-text-color,inherit)}
 .days{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px;flex:none}.days::-webkit-scrollbar{display:none}
-.day{flex:none;width:60px;min-height:68px;border-radius:10px;text-align:center;background:var(--secondary-background-color)}
+.day{flex:none;width:60px;min-height:68px;border-radius:10px;text-align:center;background:var(--norish-day-background,var(--secondary-background-color))}
 .day b{display:block;font-size:20px;font-weight:500}.day span{font-size:13px}
 .slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.slots button{overflow-wrap:anywhere;min-height:52px;border-radius:10px;text-align:center;background:var(--secondary-background-color)}
+.slots button{overflow-wrap:anywhere;min-height:52px;border-radius:10px;text-align:center;background:var(--norish-meal-background,var(--secondary-background-color))}
 .day[aria-pressed=true],.slots [aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color)}
 .other{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;margin-top:8px}
-.other input{min-width:0;max-width:60%;min-height:44px;padding:0 10px;font:inherit;font-size:16px;color:inherit;background:var(--secondary-background-color);border:0;border-radius:8px;color-scheme:inherit}
+.other input{min-width:0;max-width:60%;min-height:44px;padding:0 10px;font:inherit;font-size:16px;color:inherit;background:var(--norish-day-background,var(--secondary-background-color));border:0;border-radius:8px;color-scheme:inherit}
+@container (max-height:500px){
+ .sheet{padding-block:8px}.sheet h2{font-size:18px}.sheet h3{margin:8px 0 4px;font-size:15px}
+ .day{min-height:56px}.other{margin-top:4px;min-height:44px}.slots button{min-height:44px}
+}
 .notice{padding:6px 16px;font-size:14px;color:var(--secondary-text-color)}
 .sheet .notice{padding:6px 0}
 .cookbar{display:flex;justify-content:space-between;align-items:center}
-.cookbar .link{min-height:52px;padding:0 16px;color:var(--primary-color);font-weight:500}
+.cookbar .link{min-height:52px;padding:0 16px;color:var(--norish-accent-text-color,var(--primary-color));font-weight:500}
 .steps{display:flex;gap:min(4px,calc(35cqi / var(--count)));padding:12px 16px 0;flex:none}.steps i{flex:1;height:4px;border-radius:2px;background:var(--divider-color)}.steps i.on{background:var(--primary-color)}
 .step{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;white-space:pre-line;padding:20px 16px;touch-action:pan-y}
-.step h3{margin:12px 0 0;font-size:18px;color:var(--primary-color);overflow-wrap:anywhere}
+.step h3{margin:12px 0 0;font-size:18px;color:var(--norish-accent-text-color,var(--primary-color));overflow-wrap:anywhere}
 .step p{margin:8px 0 0;font-size:clamp(22px,6.4cqi,34px);line-height:1.35;overflow-wrap:anywhere}
 .need .ing{cursor:default;grid-template-columns:minmax(0,1fr) auto}.need{padding:4px 16px 0}
 .walk{flex:none;display:grid;grid-template-columns:1fr 2fr;gap:10px;padding:0 16px 16px}
-.walk button{overflow-wrap:anywhere;min-height:60px;border-radius:10px;text-align:center;font-weight:500;font-size:17px;background:var(--secondary-background-color)}
+.walk button{overflow-wrap:anywhere;min-height:60px;border-radius:10px;text-align:center;font-weight:500;font-size:17px;background:var(--norish-secondary-button-background,var(--secondary-background-color));color:var(--norish-accent-text-color,inherit)}
 .walk .next{background:var(--primary-color);color:var(--text-primary-color)}
 .walk button:disabled{opacity:.4;cursor:default}
 .dish img,.photo img{width:100%;height:100%;object-fit:cover;display:block}
@@ -64,14 +68,15 @@ h2{margin:0;overflow-wrap:anywhere;font-size:22px;font-weight:500;line-height:1.
 .cap span{font-size:14px;opacity:.9}
 .open{flex:1;min-height:0;display:flex;flex-direction:column}
 .bar{flex:none;border-bottom:1px solid var(--divider-color)}
-.back{display:flex;align-items:center;gap:6px;min-height:52px;padding:0 18px 0 10px;font-weight:500;color:var(--primary-color)}
-.photo{position:relative;flex:none;height:clamp(48px,calc(var(--norish-card-height) - 425px),120px)}
+.back{display:flex;align-items:center;gap:6px;min-height:52px;padding:0 18px 0 10px;font-weight:500;color:var(--norish-accent-text-color,var(--primary-color))}
+/* Use the resolved card content height (outer height minus two 1px borders). */
+.photo{position:relative;flex:none;height:clamp(48px,100cqh - 423px,120px)}
 .body{flex:1;min-height:0;padding:14px 16px 10px;display:flex;flex-direction:column;min-width:0}
 .body h2{margin-bottom:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
 .pick{display:flex;justify-content:space-between;align-items:center;margin-top:4px;min-height:44px;flex:none}
-.pick button{color:var(--primary-color);min-height:44px;padding:0 4px;font-size:14px;font-weight:500}
+.pick button{color:var(--norish-accent-text-color,var(--primary-color));min-height:44px;padding:0 4px;font-size:14px;font-weight:500}
 ul{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.sec{overflow-wrap:anywhere;padding:14px 0 4px;font-size:14px;font-weight:500;color:var(--secondary-text-color)}
+.sec{overflow-wrap:anywhere;padding:14px 0 4px;font-size:14px;font-weight:500;color:var(--norish-accent-text-color,var(--secondary-text-color))}
 .ing{display:grid;overflow-wrap:anywhere;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:48px;border-top:1px solid var(--divider-color)}
 .box{width:24px;height:24px;border-radius:5px;border:2px solid var(--secondary-text-color);display:grid;place-items:center;color:var(--text-primary-color)}
 [aria-checked=true] .box{background:var(--primary-color);border-color:var(--primary-color)}
@@ -127,7 +132,8 @@ const messages = {
     invalid_target: 'Norish-Einkaufsliste nicht verfügbar. Bitte Liste und Berechtigungen prüfen.',
     unavailable: 'Norish ist nicht erreichbar. Die Rezepte werden automatisch erneut abgerufen.',
     connection: 'Rezepte konnten nicht geladen werden.', retry: 'Erneut versuchen',
-    list: 'Norish-Einkaufsliste', automatic: 'Automatisch (unsortiert)', height: 'Kartenhöhe (px)',
+    list: 'Norish-Einkaufsliste', automatic: 'Automatisch (unsortiert)', height: 'Kartenhöhe (px oder CSS-Länge)',
+    invalidHeight: 'height: Ganze Zahl ab 400 oder CSS-Länge angeben, z. B. 75dvh.',
     description: 'Rezepte kochen, einplanen oder Zutaten zur Einkaufsliste hinzufügen.',
   },
   en: {
@@ -153,7 +159,8 @@ const messages = {
     invalid_target: 'Norish shopping list unavailable. Check the list and permissions.',
     unavailable: 'Norish is unreachable. The card will try again automatically.',
     connection: 'Could not load recipes.', retry: 'Retry',
-    list: 'Norish shopping list', automatic: 'Automatic (unsorted)', height: 'Card height (px)',
+    list: 'Norish shopping list', automatic: 'Automatic (unsorted)', height: 'Card height (px or CSS length)',
+    invalidHeight: 'height: Enter an integer of at least 400 or a CSS length, e.g. 75dvh.',
     description: 'Cook recipes, plan meals or add ingredients to your shopping list.',
   },
 };
@@ -162,6 +169,21 @@ const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'i
 const color = r => /^#[0-9a-f]{6}$/i.test(r.color) ? 'background:' + r.color : '';
 const photo = r => r.img?.startsWith('/local/norish_images/')
   ? '<img src="' + esc(r.img) + '" alt="" draggable="false" loading="lazy">' : '';
+
+const DEFAULT_HEIGHT = 560;
+
+function cardHeight(height) {
+  if (Number.isInteger(height) && height >= 400) return height + 'px';
+  if (typeof height !== 'string') return null;
+  const value = height.trim();
+  // height also accepts keywords, percentages and deferred substitutions.
+  // Leave unit and expression validation to the browser, but require a
+  // dimension, closed parentheses and only ordinary length math.
+  if (!/^[a-z0-9.,+*/()\s-]+$/i.test(value) || value.includes('/*') || !/\d[a-z]+\b/i.test(value) ||
+      value.split('(').length !== value.split(')').length ||
+      (value.match(/[a-z-]+\(/gi) || []).some(fn => !/^(calc|min|max|clamp)\($/i.test(fn))) return null;
+  return CSS.supports('height', value) ? value : null;
+}
 
 // A popup may slide off screen or become hidden without disconnecting the card.
 function keepScreenOn(card) {
@@ -220,9 +242,24 @@ function keepScreenOn(card) {
   };
 }
 
+// A closed popup hands off its view once, never to an already mounted card.
+// A short interruption should not cost a cook their place; a later visit
+// should not start an old recipe (and request a screen lock) unexpectedly.
+const paused = new Map();
+const RESUME_MS = 30 * 60 * 1000;
+
+// Writes outlive the element that submitted them. Only the matching controls
+// are locked; live cards keep their own navigation and selections.
+const pendingWrites = new Set();
+const writeChanges = new EventTarget();
+function setWriting(key, busy) {
+  if (busy) pendingWrites.add(key); else pendingWrites.delete(key);
+  writeChanges.dispatchEvent(new CustomEvent('change', { detail: key }));
+}
+
 class NorishRecipesCard extends HTMLElement {
   static getConfigElement() { return document.createElement('norish-recipes-editor'); }
-  static getStubConfig() { return { height: 560 }; }
+  static getStubConfig() { return { height: DEFAULT_HEIGHT }; }
   getCardSize() { return Math.ceil(this.height / 50); }
   getGridOptions() { return { columns: 12, rows: Math.ceil((this.height + 8) / 64) }; }
 
@@ -240,23 +277,63 @@ class NorishRecipesCard extends HTMLElement {
         if (this.open) this.leave(); else this.turn(null);
       }
     });
+    this.height = DEFAULT_HEIGHT;
+    this.state = 'loading';
+    this.resetView();
+    this.onWriteChange = ({ detail }) => {
+      if (this.state || detail !== this.writeKey) return;
+      if (this.mode === 'plan') this.updatePlan(); else this.draw();
+    };
+  }
+
+  get writeKey() { return JSON.stringify([this.target, this.open, this.mode]); }
+
+  resetView() {
+    this.target = this.turned = this.open = this.mode = this.plan = null;
     this.plans = new Map();
     this.recipes = [];
     this.excluded = new Map();
-    this.x = 0;
-    this.height = 560;
-    this.state = 'loading';
+    this.x = this.at = this.stepScroll = 0;
+    this.needs = this.changed = this.browsed = false;
+    this.startId = undefined; // Wait for the first non-empty catalog.
+  }
+
+  pauseView() {
+    // Don't overwrite a closed popup with an untouched dashboard card.
+    if (this.target && this.browsed) {
+      const { turned, open, mode, at, needs, stepScroll, changed, x, plans, excluded } = this;
+      paused.set(this.target, {
+        until: Date.now() + RESUME_MS,
+        recipe: this.recipes.find(r => r.id === open),
+        view: { turned, open, mode, at, needs, stepScroll, changed, x, plans, excluded },
+      });
+    }
+    // Transfer, don't copy: a pending response still updates its original form.
+    this.resetView();
+  }
+
+  resumeView(target) {
+    if (this.target) this.pauseView();
+    this.target = target;
+    const saved = paused.get(target);
+    paused.delete(target);
+    if (!saved || Date.now() >= saved.until) return;
+    Object.assign(this, saved.view);
+    this.browsed = true;
+    if (this.mode === 'plan') this.plan = this.plans.get(this.open);
+    return saved.recipe;
   }
 
   setConfig(config) {
-    const height = config.height ?? 560;
-    if (!Number.isInteger(height) || height < 400) throw new Error('height: ≥ 400 px');
-    this.height = height;
-    this.style.setProperty('--norish-card-height', height + 'px');
-    if (!this.config || this.config.list !== config.list) {
-      this.config = { ...config };
-      this.subscribe();
-    }
+    const height = config.height ?? DEFAULT_HEIGHT;
+    const css = cardHeight(height);
+    if (!css) throw new Error(messages[language(this._hass)].invalidHeight);
+    // HA asks for numeric layout estimates even before the card is mounted.
+    this.height = typeof height === 'number' ? height : DEFAULT_HEIGHT;
+    this.style.setProperty('--norish-card-height', css);
+    const subscribe = !this.config || this.config.list !== config.list;
+    this.config = { ...config };
+    if (subscribe) this.subscribe();
   }
 
   set hass(value) {
@@ -266,10 +343,17 @@ class NorishRecipesCard extends HTMLElement {
     if (reconnect) this.subscribe();
   }
 
-  connectedCallback() { this.subscribe(); }
+  connectedCallback() {
+    writeChanges.addEventListener('change', this.onWriteChange);
+    this.subscribe();
+  }
+
   disconnectedCallback() {
+    writeChanges.removeEventListener('change', this.onWriteChange);
     this.unsubscribe();
     this.stopWake();
+    this.stopRowObserver();
+    this.pauseView();
   }
 
   stopWake() {
@@ -306,20 +390,29 @@ class NorishRecipesCard extends HTMLElement {
     }
   }
 
-  updateCatalog({ entity_id, status, recipes }) {
-    const before = this.recipes.find(r => r.id === this.open);
+  updateCatalog({ entity_id, status, recipes, next_recipe_id }) {
     const oldState = this.state;
-    if (this.target !== entity_id) {
-      this.excluded.clear();
-      this.plans.clear();
-      this.turned = this.open = this.mode = null;
-      this.x = 0;
-    }
-    this.recipes = recipes;
-    this.target = entity_id;
     this.state = status === 'loading' || status === 'unavailable' ? status :
       !entity_id ? 'invalid_target' : recipes.length || status === 'ready' ? null : 'loading';
+    // An empty loading event isn't a deletion. Wait for the resolved list
+    // and its current catalog before restoring or requesting a wake lock.
+    if (this.state) {
+      if (this.state === 'invalid_target') this.resetView();
+      return this.draw();
+    }
+    const sameList = this.target === entity_id;
+    // A plan-only update must not replace the row in the middle of a swipe.
+    if (sameList && !oldState && !this.open && recipes.length === this.recipes.length &&
+        recipes.every((r, i) => {
+          const old = this.recipes[i];
+          return old.id === r.id && old.revision === r.revision && old.img === r.img;
+        })) return;
+    const before = sameList ? this.recipes.find(r => r.id === this.open) : this.resumeView(entity_id);
+    this.recipes = recipes;
     const current = new Map(recipes.map(r => [r.id, r]));
+    if (this.startId === undefined && recipes.length) {
+      this.startId = !this.browsed && current.has(next_recipe_id) ? next_recipe_id : null;
+    }
     for (const [id, choice] of this.excluded) {
       if (choice.revision !== current.get(id)?.revision) this.excluded.delete(id);
     }
@@ -329,7 +422,7 @@ class NorishRecipesCard extends HTMLElement {
 
     const recipe = current.get(this.open);
     // Don't replace a picker, a scrolled step or a selection for unrelated updates.
-    if (!oldState && !this.state && recipe && before?.revision === recipe.revision) return;
+    if (sameList && !oldState && recipe && before?.revision === recipe.revision) return;
     if (recipe && before && before.revision !== recipe.revision) {
       this.changed = true;
       if (this.mode === 'cook') {
@@ -350,6 +443,7 @@ class NorishRecipesCard extends HTMLElement {
   }
 
   draw(focus) {
+    this.stopRowObserver();
     const r = this.recipes.find(x => x.id === this.open);
     if (!this.state && this.mode === 'cook' && r) this.releaseWake ??= keepScreenOn(this);
     else this.stopWake();
@@ -372,17 +466,13 @@ class NorishRecipesCard extends HTMLElement {
       : this.mode === 'plan' ? this.planning(r) : this.detail(r);
     const row = this.card.querySelector('.row');
     if (row) {
-      row.scrollLeft = this.x;
-      row.onscroll = () => { this.x = row.scrollLeft; };
       this.mouseDrag(row);
       const turned = row.querySelector('.turned');
-      if (turned) {
-        this.alignDish(turned, 'instant');
-        if (previous) {
-          turned.querySelector('.copy').scrollTop = copyScroll;
-          if (previous.contains(active)) focus = active.dataset.mode
-            ? `.turned [data-mode="${active.dataset.mode}"]` : active.matches('.copy') ? '.turned .copy' : '.turned .turn';
-        }
+      this.positionRow(row, turned);
+      if (turned && previous) {
+        turned.querySelector('.copy').scrollTop = copyScroll;
+        if (previous.contains(active)) focus = active.dataset.mode
+          ? `.turned [data-mode="${active.dataset.mode}"]` : active.matches('.copy') ? '.turned .copy' : '.turned .turn';
       }
     }
     const ul = this.card.querySelector('ul');
@@ -454,14 +544,49 @@ class NorishRecipesCard extends HTMLElement {
           </div></div></div>`).join('')}</div>`;
   }
 
+  stopRowObserver() {
+    this.rowObserver?.disconnect();
+    this.rowObserver = null;
+  }
+
+  positionRow(row, turned) {
+    // A popup can receive its catalog while display:none. Wait for layout
+    // before consuming the start position or restoring a saved swipe.
+    if (!row.clientWidth) {
+      this.rowObserver = new ResizeObserver(() => {
+        if (row.clientWidth && row.isConnected) this.positionRow(row, turned);
+      });
+      this.rowObserver.observe(row);
+      return;
+    }
+    this.stopRowObserver();
+    const dish = turned || (this.startId && row.querySelector(`[data-dish="${CSS.escape(this.startId)}"]`));
+    if (dish) this.alignDish(dish, 'instant');
+    else row.scrollLeft = this.x;
+    this.startId = null;
+    // Record the actual (possibly clamped) offset before the scroll event.
+    // Only a subsequent move counts as browsing, even if it ends at zero.
+    this.x = row.scrollLeft;
+    row.onscroll = () => {
+      if (!row.isConnected || !row.clientWidth || row.scrollLeft === this.x) return;
+      this.x = row.scrollLeft;
+      // Resizing the popup can re-snap the same dish to a different pixel.
+      if (!this.browsed && (!dish || Math.abs(this.x - this.dishOffset(dish)) > 1)) this.browsed = true;
+    };
+  }
+
+  dishOffset(dish) {
+    const row = dish.parentElement;
+    return Math.min(dish.offsetLeft - row.firstElementChild.offsetLeft, row.scrollWidth - row.clientWidth);
+  }
+
   alignDish(dish, behavior) {
     // Limit scrolling to the carousel; scrollIntoView would also move the popup.
-    const row = dish.parentElement;
-    const left = dish.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left;
-    row.scrollTo({ left, behavior });
+    dish.parentElement.scrollTo({ left: this.dishOffset(dish), behavior });
   }
 
   turn(id) {
+    this.browsed = true;
     const old = this.card.querySelector('.turned');
     if (old) {
       old.classList.remove('turned');
@@ -512,7 +637,7 @@ class NorishRecipesCard extends HTMLElement {
 
   selectPlan(change) {
     const p = this.plan;
-    if (p.busy) return;
+    if (pendingWrites.has(this.writeKey)) return;
     Object.assign(p, change, { error: '' });
     const input = this.card.querySelector('[data-date]');
     if (change.date && input.value !== change.date) input.value = change.date;
@@ -523,17 +648,18 @@ class NorishRecipesCard extends HTMLElement {
   updatePlan() {
     const p = this.plan;
     const input = this.card.querySelector('[data-date]');
-    input.disabled = p.busy;
+    const busy = pendingWrites.has(this.writeKey);
+    input.disabled = busy;
     input.min = this.today();
     for (const button of this.card.querySelectorAll('[data-day],[data-slot]')) {
       const { day, slot } = button.dataset;
-      button.disabled = p.busy;
+      button.disabled = busy;
       button.setAttribute('aria-pressed', day ? day === p.date : slot === p.slot);
     }
     const saved = p.saved?.date === p.date && p.saved?.slot === p.slot;
     const save = this.card.querySelector('[data-plan]');
-    save.disabled = p.busy || saved || !input.validity.valid;
-    save.textContent = p.busy ? this.t.saving : this.t.save;
+    save.disabled = busy || saved || !input.validity.valid;
+    save.textContent = busy ? this.t.saving : this.t.save;
     const msg = this.card.querySelector('.msg');
     msg.classList.toggle('error', !!p.error);
     msg.textContent = saved ? (p.saved.refreshed === false ? this.t.refresh
@@ -545,9 +671,9 @@ class NorishRecipesCard extends HTMLElement {
     this.updatePlan();
     if (this.card.querySelector('[data-plan]').disabled) return;
     const { date, slot } = p;
-    p.busy = true;
+    const key = this.writeKey;
     p.error = '';
-    this.updatePlan();
+    setWriting(key, true);
     try {
       const response = await this._hass.callWS({
         type: 'norish/recipes/plan', entity_id: this.target,
@@ -558,8 +684,7 @@ class NorishRecipesCard extends HTMLElement {
       p.error = ['invalid_target', 'invalid_plan', 'stale_recipe'].includes(error?.code)
         ? this.t[error.code] : this.t.planFailure;
     } finally {
-      p.busy = false;
-      if (this.plan === p && this.mode === 'plan' && this.open === recipe.id && !this.state) this.updatePlan();
+      setWriting(key, false);
     }
   }
 
@@ -630,6 +755,7 @@ class NorishRecipesCard extends HTMLElement {
       this.excluded.set(r.id, { revision: r.revision, off: new Set(), msg: '' });
     }
     const choice = this.excluded.get(r.id);
+    const busy = pendingWrites.has(this.writeKey);
     const n = r.ingredients.filter((line, i) => !line.heading && !choice.off.has(i)).length;
     return `<div class="bar"><button class="back" data-back>${BACK}${this.t.back}</button></div>
       <div class="open"><div class="photo" style="${color(r)}">${photo(r)}</div>
@@ -641,8 +767,8 @@ class NorishRecipesCard extends HTMLElement {
         : `<li><button class="ing" role="checkbox" aria-checked="${!choice.off.has(i)}" data-i="${i}">
           <span class="box">${TICK}</span><span class="n">${esc(line.name)}</span>
           <span class="amt">${esc(line.quantity)}</span></button></li>`).join('')}</ul>
-      <button class="add" data-add ${n && !choice.busy ? '' : 'disabled'}>
-        ${choice.busy ? this.t.busy : n ? this.t.add(n) : this.t.zero}</button>
+      <button class="add" data-add ${n && !busy ? '' : 'disabled'}>
+        ${busy ? this.t.busy : n ? this.t.add(n) : this.t.zero}</button>
       <div class="msg ${choice.error ? 'error' : ''}" role="status">${esc(choice.msg || (this.changed ? this.t.stale_recipe : ''))}</div></div></div>`;
   }
 
@@ -667,8 +793,8 @@ class NorishRecipesCard extends HTMLElement {
       if (d.mode === 'plan') {
         const previous = this.plans.get(d.open);
         const today = this.today();
-        if (!previous || (!previous.busy && previous.date < today)) {
-          this.plans.set(d.open, { date: today, slot: 'Dinner', busy: false });
+        if (!previous || (!pendingWrites.has(this.writeKey) && previous.date < today)) {
+          this.plans.set(d.open, { date: today, slot: 'Dinner' });
         }
         this.plan = this.plans.get(d.open);
       }
@@ -688,7 +814,8 @@ class NorishRecipesCard extends HTMLElement {
     if (d.day || d.slot) return this.selectPlan(d.day ? { date: d.day } : { slot: d.slot });
     if ('plan' in d) return this.savePlan(recipe);
     const choice = this.excluded.get(this.open);
-    if (!recipe || !choice || choice.busy) return;
+    const key = this.writeKey;
+    if (!recipe || !choice || pendingWrites.has(key)) return;
     const all = recipe.ingredients.map((line, i) => i).filter(i => !recipe.ingredients[i].heading);
     const { off } = choice;
     this.changed = false;
@@ -705,8 +832,7 @@ class NorishRecipesCard extends HTMLElement {
     }
     if (!('add' in d)) return;
     const indices = all.filter(i => !off.has(i));
-    choice.busy = true;
-    this.draw();
+    setWriting(key, true);
     try {
       await this._hass.callWS({
         type: 'norish/recipes/add', entity_id: this.target,
@@ -719,8 +845,7 @@ class NorishRecipesCard extends HTMLElement {
       choice.msg = ['invalid_target', 'stale_recipe'].includes(error?.code)
         ? this.t[error.code] : this.t.failure;
     } finally {
-      choice.busy = false;
-      if (this.mode === 'shop' && this.open === recipe.id && this.excluded.get(recipe.id) === choice) this.draw();
+      setWriting(key, false);
     }
   }
 }
@@ -730,10 +855,16 @@ class NorishRecipesEditor extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this.shadowRoot.addEventListener('change', ({ target }) => {
+      let value = target.value;
+      if (target.name === 'height') {
+        value = value.trim();
+        if (/^\d+$/.test(value)) value = Number(value);
+        target.setCustomValidity(value === '' || cardHeight(value) ? '' : messages[language(this._hass)].invalidHeight);
+      }
       if (!target.reportValidity()) return;
       const config = { ...this.config };
-      if (target.value === '') delete config[target.name];
-      else config[target.name] = target.name === 'height' ? target.valueAsNumber : target.value;
+      if (value === '') delete config[target.name];
+      else config[target.name] = value;
       this.config = config;
       this.dispatchEvent(new CustomEvent('config-changed', {
         detail: { config }, bubbles: true, composed: true,
@@ -764,9 +895,9 @@ class NorishRecipesEditor extends HTMLElement {
     <label>${t.list}<select name="list"><option value="">${t.automatic}</option>
       ${targets.map(id => `<option value="${esc(id)}">${esc(states[id]?.attributes.friendly_name || id)}</option>`).join('')}
     </select></label>
-    <label>${t.height}<input type="number" min="400" name="height" placeholder="560"></label>`;
+    <label>${t.height}<input type="text" name="height" placeholder="${DEFAULT_HEIGHT}"></label>`;
     this.shadowRoot.querySelector('select').value = this.config.list || '';
-    this.shadowRoot.querySelector('input').value = this.config.height ?? 560;
+    this.shadowRoot.querySelector('input').value = this.config.height ?? DEFAULT_HEIGHT;
   }
 }
 

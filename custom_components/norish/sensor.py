@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import time, timedelta
+from collections.abc import Iterator
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
@@ -18,19 +19,24 @@ from .coordinator import NorishCoordinator
 _LOGGER = logging.getLogger(__name__)
 
 # Default meal times used to determine when a slot is "over".
-# A meal is hidden 30 minutes after its default start time.
 MEAL_SLOT_TIMES: dict[str, time] = {
     "BREAKFAST": time(8, 0),
     "LUNCH": time(12, 0),
     "SNACK": time(15, 0),
     "DINNER": time(18, 0),
 }
-# Grace period after which a past meal is hidden
-MEAL_HIDE_AFTER = timedelta(minutes=30)
+MEAL_HIDE_AFTER = timedelta(hours=3)
+# Display order, not chronological order: dinner precedes snacks.
+MEAL_ORDER = {"BREAKFAST": 0, "LUNCH": 1, "DINNER": 2, "SNACK": 3}
 
 
-def _is_meal_past(meal_type: str) -> bool:
-    """Return True if today's meal slot has ended (slot time + 30 min has passed).
+def _meal_type(event: dict[str, Any]) -> str:
+    slot = event.get("slot") or event.get("type") or "meal"
+    return slot.upper() if isinstance(slot, str) else "MEAL"
+
+
+def _is_meal_past(meal_type: str, now: datetime | None = None) -> bool:
+    """Return True at or after today's slot time plus the visibility window.
 
     Uses now.replace() to stay in the same timezone as HA's current time,
     avoiding any pytz/zoneinfo localization issues.
@@ -39,7 +45,7 @@ def _is_meal_past(meal_type: str) -> bool:
         slot_time = MEAL_SLOT_TIMES.get(meal_type.upper())
         if slot_time is None:
             return False  # Unknown slot → always show
-        now = dt_util.now()
+        now = now or dt_util.now()
         # Build cutoff in the same timezone as 'now' – replace is safe for all tz backends
         cutoff = now.replace(
             hour=slot_time.hour,
@@ -50,6 +56,36 @@ def _is_meal_past(meal_type: str) -> bool:
         return now >= cutoff
     except Exception:  # noqa: BLE001
         return False  # On any error, default to showing the meal
+
+
+def _week_days(
+    coordinator: NorishCoordinator,
+) -> Iterator[tuple[date, list[tuple[str, dict[str, Any]]]]]:
+    """Yield the same visible, ordered slots to the planner and recipe card."""
+    now = dt_util.now()
+    events = (coordinator.data or {}).get("calendar") or []
+    for offset in range(7):
+        day = now.date() + timedelta(days=offset)
+        key = day.isoformat()
+        meals = []
+        for event in events:
+            if event.get("date") != key:
+                continue
+            slot = _meal_type(event)
+            if offset == 0 and _is_meal_past(slot, now):
+                continue
+            meals.append((slot, event))
+        meals.sort(key=lambda meal: MEAL_ORDER.get(meal[0], 99))
+        yield day, meals
+
+
+def next_recipe_id(coordinator: NorishCoordinator) -> str | None:
+    """Return the first planned dish, skipping notes, even before recipes load."""
+    for _, meals in _week_days(coordinator):
+        for _, event in meals:
+            if recipe_id := event.get("recipeId"):
+                return recipe_id
+    return None
 
 
 async def async_setup_entry(
@@ -161,7 +197,8 @@ class NorishMealSensor(CoordinatorEntity, SensorEntity):
             return filtered
 
         events: list[dict[str, Any]] = self.coordinator.data.get("calendar", [])
-        today_str = dt_util.now().strftime("%Y-%m-%d")
+        now = dt_util.now()
+        today_str = now.date().isoformat()
         base_url = self._get_base_url()
 
         for event in events:
@@ -179,11 +216,8 @@ class NorishMealSensor(CoordinatorEntity, SensorEntity):
                 or "Meal"
             )
 
-            slot_raw = event.get("slot") or event.get("type") or "meal"
-            meal_type = slot_raw.upper() if isinstance(slot_raw, str) else "MEAL"
-
-            # Hide today's meals whose time slot ended more than 30 min ago
-            if _is_meal_past(meal_type):
+            meal_type = _meal_type(event)
+            if _is_meal_past(meal_type, now):
                 continue
 
             recipe_id: str | None = event.get("recipeId")
@@ -267,30 +301,18 @@ class NorishWeekPlannerSensor(CoordinatorEntity, SensorEntity):
 
     def _get_week_data(self) -> list[dict[str, Any]]:
         """Return meal data for the next 7 days."""
-        if not self.coordinator.data or not self.coordinator.data.get("calendar"):
-            return self._generate_empty_week()
-
-        events: list[dict[str, Any]] = self.coordinator.data["calendar"]
-        today = dt_util.now().date()
         base_url = self._get_base_url()
 
         weekday_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         weekday_short = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-        type_order = {"BREAKFAST": 0, "LUNCH": 1, "DINNER": 2, "SNACK": 3}
-
         week_data: list[dict[str, Any]] = []
 
-        for day_offset in range(7):
-            current_date = today + timedelta(days=day_offset)
-            current_date_str = current_date.strftime("%Y-%m-%d")
+        for day_offset, (current_date, meals) in enumerate(_week_days(self.coordinator)):
+            current_date_str = current_date.isoformat()
             weekday_index = current_date.weekday()
-
             day_meals: list[dict[str, Any]] = []
 
-            for event in events:
-                if event.get("date", "") != current_date_str:
-                    continue
-
+            for meal_type, event in meals:
                 recipe_details: dict[str, Any] = event.get("_recipe") or {}
                 item_type: str = event.get("itemType") or "recipe"
                 note_title: str = event.get("title") or ""
@@ -300,13 +322,6 @@ class NorishWeekPlannerSensor(CoordinatorEntity, SensorEntity):
                     or note_title
                     or "Meal"
                 )
-
-                slot_raw = event.get("slot") or event.get("type") or "meal"
-                meal_type = slot_raw.upper() if isinstance(slot_raw, str) else "MEAL"
-
-                # For today only: hide meals whose time slot ended > 30 min ago
-                if day_offset == 0 and _is_meal_past(meal_type):
-                    continue
 
                 recipe_id: str | None = event.get("recipeId")
 
@@ -335,8 +350,6 @@ class NorishWeekPlannerSensor(CoordinatorEntity, SensorEntity):
                     }
                 )
 
-            day_meals.sort(key=lambda x: type_order.get(x.get("type", ""), 99))
-
             week_data.append(
                 {
                     "date": current_date_str,
@@ -352,24 +365,3 @@ class NorishWeekPlannerSensor(CoordinatorEntity, SensorEntity):
             )
 
         return week_data
-
-    def _generate_empty_week(self) -> list[dict[str, Any]]:
-        """Return an empty 7-day week structure."""
-        today = dt_util.now().date()
-        weekday_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        weekday_short = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-
-        return [
-            {
-                "date": (today + timedelta(days=i)).strftime("%Y-%m-%d"),
-                "date_formatted": (today + timedelta(days=i)).strftime("%d.%m."),
-                "weekday": weekday_names[(today + timedelta(days=i)).weekday()],
-                "weekday_short": weekday_short[(today + timedelta(days=i)).weekday()],
-                "is_today": i == 0,
-                "is_weekend": (today + timedelta(days=i)).weekday() >= 5,
-                "meals": [],
-                "meal_count": 0,
-                "has_meals": False,
-            }
-            for i in range(7)
-        ]

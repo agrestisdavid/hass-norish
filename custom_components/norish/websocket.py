@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import NorishCoordinator
 from .recipes import Recipe
+from .sensor import next_recipe_id
 from .todo import shopping_unique_id
 
 _SIGNAL = f"{DOMAIN}_recipes_updated"
@@ -101,7 +102,8 @@ def subscribe(
                 status = "unavailable"
             elif ConfigEntryState.SETUP_IN_PROGRESS in states:
                 status = "loading"
-        snapshot = (entity_id, status, recipes)
+        planned = next_recipe_id(target[1]) if target else None
+        snapshot = (entity_id, status, recipes, planned)
         if snapshot != previous:
             previous = snapshot
             connection.send_event(
@@ -110,6 +112,7 @@ def subscribe(
                     "entity_id": entity_id,
                     "status": status,
                     "recipes": [recipe.as_card(msg["language"]) for recipe in recipes],
+                    **({"next_recipe_id": planned} if planned else {}),
                 },
             )
 

@@ -333,6 +333,362 @@ def exercise_modes(page, options, touch):
     assert page.evaluate("wake.requests") == 0
 
 
+def exercise_height(page):
+    """The editor must round-trip CSS, numbers and omitted heights."""
+    value = "clamp(400px, calc(100dvh - 160px), 600px)"
+    editor = page.locator("norish-recipes-editor")
+    field = editor.locator("input")
+    editor.evaluate("(el, height) => el.setConfig({...fixture.config, height})", value)
+    expect(field).to_have_value(value)
+    editor.locator("select").select_option("")
+    assert page.evaluate("fixture.config.height") == value
+    field.fill("auto")
+    field.press("Tab")
+    assert not field.evaluate("el => el.validity.valid")
+    assert page.evaluate("fixture.config.height") == value
+    for text, expected in (("32rem", "32rem"), ("480", 480), ("", None)):
+        field.click()
+        field.fill(text)
+        field.press("Tab")
+        assert page.evaluate("fixture.config.height") == expected
+
+    assert page.evaluate("""() => {
+        const card = document.createElement('norish-recipes-card');
+        const sizes = () => [card.getCardSize(), card.getGridOptions().rows];
+        const initial = sizes();
+        card.setConfig({height: 600});
+        const numeric = sizes();
+        card.setConfig({height: 'min(80dvh, 36rem)'});
+        return [initial, numeric, sizes()];
+    }""") == [[12, 9], [12, 10], [12, 9]]
+    accepted = page.evaluate("""() => {
+        const card = document.createElement('norish-recipes-card');
+        const bad = [399, 450.5, false, {}, [], '', '500', 'auto', 'inherit', 'unset',
+          'max-content', 'auto /*1px*/', '50%', '-1px', 'red', '2s', '500px 600px', '10px;display:none',
+          'calc(100% - 1rem)', 'calc(40vh + 50px', 'clamp(1px, 2em, 1s)',
+          'var(--size, 500px)', 'calc(env(safe-area-inset-top) + 600px)'];
+        return bad.filter(height => {
+          try { card.setConfig({height}); return true; }
+          catch (error) { return !/height.*400.*CSS/.test(error.message); }
+        });
+    }""")
+    assert accepted == []
+
+
+def exercise_popup(page, options, touch, width, height):
+    """Model the space left by the popup chrome; no Bubble Card dependency."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    gutter = 160 if touch else 216
+    page.add_style_tag(
+        content=f"""
+      body {{ padding-block: {gutter // 2}px; --secondary-background-color:var(--card-background-color);
+        --norish-accent-text-color:#80d8b8; --norish-secondary-button-background:#344049;
+        --norish-day-background:#374753; --norish-meal-background:#36454c; }}
+      .bubble-pop-up {{ max-width:520px; height:calc(100dvh - {gutter}px);
+        margin:auto; overflow:hidden; }}
+    """
+    )
+    page.evaluate("document.documentElement.classList.add('dark')")
+    example = "clamp(400px, calc(100dvh - 160px), 600px)"
+    page.evaluate("height => card.setConfig({height})", example)
+    card = page.locator("ha-card")
+    assert card.bounding_box()["height"] == min(height - 160, 600)
+    # 160px alone leaves the 800px desktop 16px short. Also test a
+    # single expression that accounts for both measured popup margins.
+    page.evaluate("""card.setConfig({
+      height:'clamp(400px, calc(100dvh - clamp(160px, 18vw, 216px)), 600px)'
+    })""")
+    actual = min(height - gutter, 600)
+    assert card.bounding_box()["height"] == actual
+    if touch:
+        page.evaluate("height => card.setConfig({height})", example)
+    assert page.evaluate("document.documentElement.scrollHeight") == height
+
+    def visible(*selectors):
+        for selector in selectors:
+            button = card.locator(selector)
+            expect(button).to_be_in_viewport(ratio=1)
+            assert button.evaluate("""el => {
+              const {x,y,width,height} = el.getBoundingClientRect();
+              return el.contains(el.getRootNode().elementFromPoint(x+width/2, y+height/2));
+            }"""), selector
+
+    def screenshot(view):
+        if options.output and width == 360:
+            page.screenshot(path=options.output / f"360x640-{view}.png")
+
+    accent = "rgb(128, 216, 184)"
+    primary = "rgb(79, 183, 234)"
+    secondary = "rgb(52, 64, 73)"
+    card.locator(".front").first.click()
+    visible(
+        ".turned .turn",
+        ".turned [data-mode=cook]",
+        ".turned [data-mode=plan]",
+        ".turned [data-mode=shop]",
+    )
+    expect(card.locator(".turned .main")).to_have_css("background-color", primary)
+    expect(card.locator(".turned [data-mode=shop]")).to_have_css(
+        "background-color", secondary
+    )
+    expect(card.locator(".turned [data-mode=plan] svg")).to_have_css("color", accent)
+    screenshot("rear")
+    card.locator(".turned [data-mode=cook]").click()
+    card.locator(".next").click()
+    page.evaluate("reopen()")
+    expect(card.locator(".step")).to_contain_text("Schritt 2 von 4")
+    assert card.bounding_box()["height"] == actual
+    visible(".back", "[data-needs]", "[data-walk='-1']", ".next")
+    expect(card.locator("[data-walk='-1']")).to_have_css("background-color", secondary)
+    expect(card.locator(".next")).to_have_css("background-color", primary)
+    for selector in (".back", ".link", ".step h3"):
+        expect(card.locator(selector)).to_have_css("color", accent)
+    screenshot("step")
+    card.locator("[data-walk='-1']").click()
+    expect(card.locator(".step")).to_contain_text("Schritt 1")
+    card.locator(".back").click()
+    card.locator(".turned [data-mode=plan]").click()
+    card.locator(".day").nth(1).click()
+    card.locator("[data-slot=Snack]").click()
+    visible(".back", "[data-plan]", "[data-slot=Snack]", "[data-slot=Breakfast]")
+    if width == 360:
+        assert card.locator(".sheet").evaluate("el => el.scrollTop === 0")
+    expect(card.locator(".day").first).to_have_css(
+        "background-color", "rgb(55, 71, 83)"
+    )
+    expect(card.locator("[data-slot=Lunch]")).to_have_css(
+        "background-color", "rgb(54, 69, 76)"
+    )
+    expect(card.locator("[data-slot=Snack]")).to_have_css("background-color", primary)
+    screenshot("plan")
+    card.locator("[data-plan]").click()
+    expect(card.locator(".msg")).to_contain_text("Nicht bestätigt")
+    card.locator(".back").click()
+    card.locator(".turned [data-mode=shop]").click()
+    visible(".back", "[data-all]", "[data-add]")
+    expect(card.locator("[data-all]")).to_have_css("color", accent)
+    assert card.locator(".photo").bounding_box()["height"] == min(120, actual - 425)
+    card.locator("[data-add]").click()
+    expect(card.locator(".msg")).to_contain_text("fehlgeschlagen")
+    assert page.evaluate("window.scrollY") == 0
+    print(f"PASS: popup {width}x{height}, {actual}px card, reopen, actions and theme")
+
+
+def exercise_start(page, width, height):
+    """Only an unused new card follows the next recipe in the week."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("""() => {
+        popup.style.cssText = 'max-width:520px; height:calc(100dvh - 216px); overflow:hidden; margin-block:92px';
+        fixture.next = 'dish2';
+        reopen({height: 'clamp(400px, 100dvh - 216px, 600px)'});
+    }""")
+    row = page.locator(".row")
+    assert page.locator("ha-card").bounding_box()["height"] == min(height - 216, 600)
+
+    def at(index):
+        dish = row.locator(f"[data-dish=dish{index}]")
+        expect(dish).to_be_in_viewport(ratio=1)
+        if index != 4:
+            assert abs(dish.bounding_box()["x"] - row.bounding_box()["x"] - 16) < 1
+        expect(row.locator(".turned")).to_have_count(0)
+        assert row.locator(".dish").evaluate_all(
+            "els => els.map(el => el.dataset.dish)"
+        ) == [f"dish{i}" for i in range(5)]
+
+    at(2)
+    # A browser re-snap during a width change is not a swipe.
+    if width == 360:
+        page.evaluate("""() => new Promise(resolve => {
+            popup.style.maxWidth = '260px';
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        })""")
+    page.evaluate("fixture.next = 'dish3'; fixture.send()")
+    at(2)
+    # A nonzero automatic position must not override the new plan on reopen.
+    page.evaluate("reopen()")
+    at(3)
+    page.evaluate("popup.style.maxWidth = '520px'; fixture.next = 'dish4'; reopen()")
+    at(4)
+    page.evaluate("fixture.next = 'unknown'; reopen()")
+    at(0)
+    page.evaluate("delete fixture.next; reopen()")
+    at(0)
+    page.evaluate("fixture.next = 'dish2'; fixture.send()")
+    at(0)
+    page.evaluate("fixture.loading = true; reopen()")
+    expect(row).to_have_count(0)
+    page.evaluate("fixture.loading = false; fixture.send()")
+    at(2)
+    page.evaluate("popup.hidden = true; fixture.next = 'dish1'; reopen()")
+    page.evaluate("popup.hidden = false")
+    at(1)
+    # Scroll all the way back: zero is a deliberate position too.
+    row.evaluate("""el => new Promise(resolve => {
+        el.addEventListener('scroll', () => resolve(), {once:true});
+        el.scrollLeft = 0;
+    })""")
+    page.evaluate("fixture.next = 'dish3'; fixture.send()")
+    at(0)
+    page.evaluate("reopen()")
+    at(0)
+    row.locator(".front").first.click()
+    row.locator(".turned [data-mode=cook]").click()
+    page.locator(".next").click()
+    page.evaluate("fixture.next = 'dish4'; reopen()")
+    expect(page.locator(".step")).to_contain_text("Schritt 2 von 4")
+    page.evaluate("""() => {
+        card.remove();
+        const now = Date.now();
+        Date.now = () => now + 30 * 60 * 1000;
+        reopen();
+    }""")
+    at(4)
+    assert page.evaluate("fixture.calls") == []
+    print(f"PASS: planned start {width}x{height}, loading, last, swipe, resume, expiry")
+
+
+def exercise_recreation(page):
+    """Only a detached view transfers, and only after a fresh catalog."""
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    popup = page.locator(".bubble-pop-up")
+    front = popup.locator("[data-dish=dish0] .front")
+    cook = popup.locator(".turned [data-mode=cook]")
+    step = popup.locator(".step")
+    advance = popup.locator(".next")
+    back = popup.locator(".back")
+    needs = popup.locator("[data-needs]")
+
+    front.click()
+    cook.click()
+    advance.click()
+    needs.click()
+    page.wait_for_function("wake.requests === 1")
+    page.evaluate("card.remove(); fixture.loading = true")
+    page.wait_for_function("wake.releases === 1")
+    page.evaluate("reopen({list:'todo.renamed'})")
+    expect(popup.locator(".empty")).to_contain_text("geladen")
+    assert page.evaluate("wake.requests") == 1
+    page.evaluate("fixture.loading = false; fixture.send()")
+    expect(popup.locator(".need .ing")).to_have_count(9)
+    page.wait_for_function("wake.requests === 2")
+    needs.click()
+    expect(step).to_contain_text("Schritt 2 von 4")
+    page.evaluate("""() => {
+        card.remove();
+        recipes[0].steps.unshift({text:'New', heading:''});
+        recipes[0].revision = '2:now';
+        reopen();
+    }""")
+    expect(step).to_contain_text("Schritt 3 von 5")
+    expect(popup.locator(".notice")).to_contain_text("aktualisiert")
+    back.click()
+    page.evaluate("reopen()")
+    expect(cook).to_be_visible()
+    expect(step).to_have_count(0)
+    cook.click()
+    for _ in range(5):
+        advance.click()
+    page.evaluate("reopen()")
+    expect(step).to_have_count(0)
+    expect(cook).to_be_visible()
+    popup.locator(".turned .turn").click()
+    page.evaluate("reopen()")
+    expect(cook).to_have_count(0)
+    page.wait_for_function("wake.requests === wake.releases")
+
+    # Different list, same recipe IDs: keep the views and selections separate.
+    popup.locator("[data-dish=dish1] .front").click()
+    popup.locator(".turned [data-mode=shop]").click()
+    first = popup.locator("[data-i='0']")
+    first.click()
+    page.evaluate("reopen({list:'todo.second'})")
+    expect(first).to_have_count(0)
+    front.click()
+    cook.click()
+    advance.click()
+    page.evaluate("reopen({})")
+    expect(first).to_have_attribute("aria-checked", "false")
+    expect(popup.locator(".body h2")).to_have_text("Beerenpfannkuchen")
+    page.evaluate("reopen({list:'todo.second'})")
+    expect(step).to_contain_text("Schritt 2")
+    page.evaluate("recipes[1].revision = '2:new'; reopen({})")
+    expect(first).to_have_attribute("aria-checked", "true")
+    expect(popup.locator(".msg")).to_contain_text("Rezept geändert")
+    page.evaluate("recipes.splice(1, 1); reopen()")
+    expect(popup.locator(".top")).to_contain_text("nicht mehr verfügbar")
+    page.evaluate("reopen({list:'todo.second'}); card.remove()")
+    page.evaluate("""() => {
+        const now = Date.now();
+        Date.now = () => now + 30 * 60 * 1000;
+        reopen();
+    }""")
+    expect(popup.locator(".turned, .step")).to_have_count(0)
+    expect(front).to_be_visible()
+    page.wait_for_function("wake.requests === wake.releases")
+
+
+def exercise_writes(page):
+    """A second live card is independent, including during pending requests."""
+    page.goto("https://card.invalid/tests/card.html?popup")
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("fixture.pause = true; fixture.reject = false")
+    popup = page.locator(".bubble-pop-up")
+    popup.locator(".front").first.click()
+    popup.locator(".turned [data-mode=shop]").click()
+    popup.locator("[data-i='0']").click()
+    page.evaluate("""() => {
+        const other = makeCard({list:'todo.renamed'});
+        other.id = 'other';
+        document.body.append(other);
+    }""")
+    other = page.locator("#other")
+    other.locator(".front").first.click()
+    other.locator(".turned [data-mode=shop]").click()
+    expect(other.locator("[data-i='0']")).to_have_attribute("aria-checked", "true")
+    add = popup.locator("[data-add]")
+    add.click()
+    expect(other.locator("[data-add]")).to_be_disabled()
+    page.evaluate("reopen()")
+    expect(add).to_be_disabled()
+    expect(popup.locator("[data-i='0']")).to_have_attribute("aria-checked", "false")
+    page.evaluate("fixture.finish()")
+    expect(popup.locator(".msg")).to_contain_text("8 Zutaten")
+    expect(add).to_be_disabled()
+    expect(other.locator("[data-add]")).to_be_enabled()
+    popup.locator(".back").click()
+    page.evaluate("reopen()")
+    expect(add).to_have_count(0)
+    popup.locator(".turned [data-mode=plan]").click()
+    popup.locator(".day").nth(1).click()
+    popup.locator("[data-slot=Lunch]").click()
+    save = popup.locator("[data-plan]")
+    save.click()
+    page.evaluate("reopen()")
+    expect(save).to_be_disabled()
+    expect(popup.locator("[data-slot=Lunch]")).to_have_attribute("aria-pressed", "true")
+    expect(other.locator("[data-add]")).to_be_enabled()
+    page.evaluate("fixture.finish()")
+    expect(popup.locator(".msg")).to_contain_text("Eingeplant: Morgen, Mittagessen")
+    expect(save).to_be_disabled()
+    page.evaluate("reopen()")
+    expect(save).to_be_disabled()
+    assert page.evaluate("fixture.calls.map(m => m.type)") == [
+        "norish/recipes/add",
+        "norish/recipes/plan",
+    ]
+    popup.locator(".back").click()
+    page.evaluate("reopen()")
+    expect(save).to_have_count(0)
+    expect(other.locator("[data-add]")).to_be_enabled()
+    page.evaluate("card.remove(); document.querySelector('#other').remove()")
+    assert page.evaluate("fixture.stops === fixture.subscriptions.length")
+
+
 def run(browser, options, touch):
     width = 400 if touch else 820
     name = "phone" if touch else "kiosk"
@@ -404,6 +760,11 @@ def run(browser, options, touch):
         page.mouse.move(70, 250, steps=14)
         page.mouse.up()
     page.wait_for_function("card.shadowRoot.querySelector('.row')?.scrollLeft > 140")
+    assert row.evaluate("""el => {
+        fixture.next = 'dish4';
+        fixture.send();
+        return el.isConnected && el.scrollLeft > 140;
+    }""")
     expect(back).to_have_count(0)
     expect(page.locator(".turned")).to_have_count(0)
     page.reload()
@@ -489,13 +850,20 @@ def run(browser, options, touch):
         "height": 500,
         "list": "todo.renamed",
     }
+    exercise_height(page)
     page.evaluate("card.remove()")
     assert page.evaluate("fixture.stops === fixture.subscriptions.length")
     exercise_modes(page, options, touch)
+    sizes = ((360, 640), (390, 844)) if touch else ((1280, 800), (1440, 900))
+    for size in sizes:
+        exercise_popup(page, options, touch, *size)
+        exercise_start(page, *size)
+    exercise_recreation(page)
+    exercise_writes(page)
     assert not errors, errors
     context.close()
     print(
-        f"PASS: {name}, {width}px, {'touch swipe' if touch else 'mouse drag'}, navigation, selection, error, success, height, editor, loading/offline/empty (DE/EN), flip, cooking, planning, refresh, visibility, wake locks"
+        f"PASS: {name}, {width}px, {'touch swipe' if touch else 'mouse drag'}, navigation, selection, error, success, height, editor, loading/offline/empty (DE/EN), flip, cooking, planning, refresh, visibility, wake locks, recreation, concurrent writes"
     )
 
 

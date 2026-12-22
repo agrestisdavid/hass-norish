@@ -32,9 +32,15 @@ body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-co
     ],
   }));
   const fixture = window.fixture = {
-    calls: [], subscriptions: [], stops: 0, reject: true, recipes,
+    calls: [], subscriptions: [], listeners: new Map(), stops: 0, reject: true, recipes,
+    catalog(entity_id, items, status) {
+      return {recipes: structuredClone(items), status, entity_id,
+              ...(this.next && {next_recipe_id: this.next})};
+    },
     send(items = recipes, status = 'ready') {
-      this.publish({recipes: structuredClone(items), status, entity_id: 'todo.renamed'});
+      for (const [callback, entity_id] of this.listeners) {
+        callback(this.catalog(entity_id, items, status));
+      }
     },
     hass: {
       language: 'de',
@@ -43,8 +49,11 @@ body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-co
       connection: {async subscribeMessage(callback, message) {
         fixture.subscriptions.push(message);
         fixture.publish = callback;
-        fixture.send();
-        return () => { fixture.stops++; };
+        const entity_id = message.entity_id || 'todo.renamed';
+        fixture.listeners.set(callback, entity_id);
+        callback(fixture.loading ? fixture.catalog(entity_id, [], 'loading')
+                                 : fixture.catalog(entity_id, recipes, 'ready'));
+        return () => { fixture.listeners.delete(callback); fixture.stops++; };
       }},
       async callWS(message) {
         fixture.calls.push(message);
@@ -54,9 +63,18 @@ body { margin:0; padding:16px; background:var(--bg); color:var(--primary-text-co
       },
     },
   };
-  const card = window.card = document.createElement('norish-recipes-card');
-  card.setConfig({type:'custom:norish-recipes-card'});
-  card.hass = fixture.hass;
+  function makeCard(config = {}) {
+    const element = document.createElement('norish-recipes-card');
+    element.setConfig({type:'custom:norish-recipes-card', ...config});
+    element.hass = fixture.hass;
+    return element;
+  }
+  function reopen(config = card.config) {
+    card.remove();
+    window.card = makeCard(config);
+    shadow.append(card);
+  }
+  window.card = makeCard();
   const popup = document.createElement('div');
   popup.className = 'bubble-pop-up is-popup-opened';
   const shadow = popup.attachShadow({mode:'open'});

@@ -28,7 +28,7 @@ Eine vollständige Home Assistant Integration für [Norish](https://github.com/n
 - Tages-Attribute: `mo`, `tu`, `we`, `th`, `fr`, `sa`, `su`
 - Heute und Wochenenden werden hervorgehoben
 - Sortiert nach Mahlzeit-Typ (Frühstück → Mittagessen → Abendessen → Snack)
-- **Vergangene Mahlzeiten werden automatisch ausgeblendet** — 30 Minuten nach dem Standard-Zeitfenster
+- **Vergangene Mahlzeiten werden automatisch ausgeblendet** — drei Stunden nach Beginn der jeweiligen Mahlzeit
 
 ### 📆 Kalender
 - Nativer Home Assistant Kalender
@@ -195,7 +195,7 @@ Weitere Beispiele in [DASHBOARD_BEISPIELE.yaml](DASHBOARD_BEISPIELE.yaml)
 
 **Keine Mahlzeiten angezeigt / „No meals planned"**
 - Prüfen, ob die Integration aktiv ist (kein Einrichtungsfehler)
-- Vergangene Mahlzeiten werden automatisch ausgeblendet: Frühstück nach 08:30, Mittagessen nach 12:30, Snack nach 15:30, Abendessen nach 18:30
+- Die Tages- und Wochenplan-Sensoren blenden heutige Mahlzeiten bei der nächsten Aktualisierung ab diesen Uhrzeiten aus (Ortszeit von Home Assistant): Frühstück 11:00, Mittagessen 15:00, Snack 18:00, Abendessen 21:00.
 - Zukünftige Tage zeigen immer alle Mahlzeiten
 
 **Keine Bilder angezeigt**

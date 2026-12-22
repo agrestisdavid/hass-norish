@@ -29,7 +29,7 @@ A full-featured Home Assistant integration for [Norish](https://github.com/noris
 - Per-day attributes: `mo`, `tu`, `we`, `th`, `fr`, `sa`, `su`
 - Highlights today and weekends
 - Sorted by meal type (Breakfast → Lunch → Dinner → Snack)
-- **Past meals auto-hidden** — meals are removed from today's view 30 min after their default time slot
+- **Past meals auto-hidden** — today's meals disappear three hours after their default start time
 
 ### 📆 Calendar
 - Native Home Assistant calendar entity
@@ -48,6 +48,8 @@ A full-featured Home Assistant integration for [Norish](https://github.com/noris
 
 Add **Norish – Recipes** from the dashboard card picker. The German/English card loads automatically — no build or manual dashboard resource. Swipe or drag through dishes, then tap a photo to flip it over and read the description.
 
+Without a saved view, the card scrolls to the next visible recipe in the seven-day Week Planner, skipping notes without a recipe. If there is no plan or that recipe is missing from the catalog, it starts at the first dish. Plan changes never move an open card.
+
 - **Cook now:** Swipe through the steps or use Back/Next. Open Ingredients without losing your place. On supported HTTPS pages the card requests a screen wake lock while cooking and visible.
 - **Cook later:** Pick today or a future date and a meal slot. The card adds the recipe to the Norish calendar and refreshes Home Assistant. If confirmation fails, check Norish before trying again; the card never retries the write automatically.
 - **To shopping list:** Select ingredients. One request adds them with their original amounts and units. If it fails, the selection stays checked.
@@ -56,11 +58,32 @@ Planning and shopping both require read and control permissions on the selected 
 
 ```yaml
 type: custom:norish-recipes-card
-height: 560          # optional, fixed pixels, minimum 400
+height: 560          # optional; default 560, integer pixels (minimum 400) or a CSS length
 # list: todo.market  # optional, an existing Norish to-do entity
 ```
 
 Both options are available in the visual editor. Omit `list` to follow the unsorted list even after an entity rename. Recipes arrive via a WebSocket subscription, not sensor attributes. Photos use the existing `www/norish_images` cache; as with other `/local/` files, anyone with the image URL can view it.
+
+For a popup, replace the `height` line with a CSS length. This example reserves 216 px for the popup header and margins and keeps the card between 400 and 600 px:
+
+```yaml
+height: "clamp(400px, 100dvh - 216px, 600px)"
+```
+
+Use a length such as `32rem` or `75dvh`, or combine lengths with `calc()`, `min()`, `max()` or `clamp()`. Percentages, keywords such as `auto` and substitutions such as `var()` are not supported. Allow at least 400 px for the controls. With a CSS height, Home Assistant's layout estimates use 560 px; the browser resolves the actual height.
+
+**Reopening a popup:** When the card is removed, the next card for the same resolved list can resume its dish, mode, cooking step, ingredient view, shopping selection and meal plan form. This works for 30 minutes on the same page, so a short interruption doesn't lose your place and a later visit won't restart cooking. Reloading the page clears this in-memory state. Using the top Back or Exit button, or finishing with Done, leaves that mode closed. Cards already on screen keep their own views. In-flight writes are not replayed. A changed recipe resets the shopping selection; a removed recipe closes the view.
+
+**Theme overrides:** Set these CSS custom properties on the card or a parent. Primary buttons and selected days and meals still use the Home Assistant primary color.
+
+| Property | Applies to | Default |
+| --- | --- | --- |
+| `--norish-accent-text-color` | Navigation, ingredient controls, secondary action icons and section headings | `var(--primary-color)` for accents; previously neutral text and icons retain their theme colors |
+| `--norish-secondary-button-background` | Secondary actions on the back of a dish and the previous-step button | `var(--card-background-color)` on the back, `var(--secondary-background-color)` for the previous step |
+| `--norish-day-background` | Unselected days and date field | `var(--secondary-background-color)` |
+| `--norish-meal-background` | Unselected meal slots | `var(--secondary-background-color)` |
+
+The card sets `--norish-card-height` itself from `height`; use the editor or YAML to change it.
 
 ### 📷 Camera Entities
 - One camera entity per meal type (Breakfast, Lunch, Dinner, Snack)
@@ -391,7 +414,7 @@ Current Norish versions count API requests in fixed windows (default: **500 per 
 
 **No meals shown / "No meals planned"**
 - Check the integration is active (not showing a setup error)
-- Past meals are automatically hidden: Breakfast after 08:30, Lunch after 12:30, Snack after 15:30, Dinner after 18:30
+- The daily and weekly sensors hide today's meals on the first update at or after these times (Home Assistant local time): Breakfast 11:00, Lunch 15:00, Snack 18:00, Dinner 21:00.
 - Future days always show all meals regardless of time
 
 **No images displayed**

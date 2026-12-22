@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import time, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -25,10 +25,10 @@ from homeassistant.util import dt as dt_util
 
 from custom_components import norish
 from custom_components.norish import coordinator as api
+from custom_components.norish import sensor
 from custom_components.norish import websocket as ws
 from custom_components.norish.calendar import NorishCalendar
 from custom_components.norish.recipes import prepare_recipe, quantity
-from custom_components.norish.sensor import NorishWeekPlannerSensor
 from custom_components.norish.todo import NorishStoreList
 
 SUMMARY = {"id": "a", "version": 2, "updatedAt": "today", "image": "/recipes/a.jpg"}
@@ -738,6 +738,51 @@ async def test_paused_images_resume_without_repeating_details(coordinator):
     assert fetch.await_count == 4 and image.await_count == 2
 
 
+@pytest.mark.parametrize(
+    ("slot", "cutoff_hour"),
+    [("Breakfast", 11), ("Lunch", 15), ("Snack", 18), ("Dinner", 21)],
+)
+def test_meal_visibility(coordinator, slot, cutoff_hour):
+    cutoff = dt_util.now().replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
+    coordinator.data["calendar"] = [
+        {
+            "slot": slot,
+            "date": (cutoff.date() + timedelta(days=day)).isoformat(),
+            "recipeId": f"dish-{day}",
+        }
+        for day in (0, 1)
+    ]
+    entry = coordinator.config_entry
+    meal = sensor.NorishMealSensor(coordinator, entry, slot.lower())
+    today = sensor.NorishMealSensor(coordinator, entry)
+    week = sensor.NorishWeekPlannerSensor(coordinator, entry)
+    for delta, count in ((-1, 1), (0, 0), (1, 0)):
+        now = cutoff + timedelta(microseconds=delta)
+        with patch.object(dt_util, "now", return_value=now):
+            assert meal.extra_state_attributes["meal_count"] == count
+            assert today.extra_state_attributes["meal_count"] == count
+            days = week.extra_state_attributes["week_data"]
+            assert days[0]["meal_count"] == count
+            assert days[1]["meal_count"] == 1
+            expected = "dish-0" if count else "dish-1"
+            assert sensor.next_recipe_id(coordinator) == expected
+
+
+def test_late_meal_does_not_wrap_to_morning(coordinator, monkeypatch):
+    monkeypatch.setitem(sensor.MEAL_SLOT_TIMES, "DINNER", time(22))
+    late = dt_util.now().replace(hour=23, minute=59, second=59, microsecond=999999)
+    coordinator.data["calendar"] = [{"slot": "Dinner", "date": late.date().isoformat()}]
+    entry = coordinator.config_entry
+    meal = sensor.NorishMealSensor(coordinator, entry, "dinner")
+    week = sensor.NorishWeekPlannerSensor(coordinator, entry)
+    # Its cutoff is tomorrow at 01:00, not today at 01:00. At midnight
+    # yesterday's entry drops out of both views by date, not by slot.
+    for now, count in ((late, 1), (late + timedelta(microseconds=1), 0)):
+        with patch.object(dt_util, "now", return_value=now):
+            assert meal.extra_state_attributes["meal_count"] == count
+            assert week.extra_state_attributes["total_meals"] == count
+
+
 @pytest.fixture
 def plan(coordinator, monkeypatch):
     recipe_id = str(uuid4())
@@ -760,6 +805,77 @@ def plan(coordinator, monkeypatch):
         "date": (dt_util.now().date() + timedelta(days=1)).isoformat(),
         "slot": "Dinner",
     }
+
+
+def test_subscription_follows_visible_week_without_fetching(coordinator, plan):
+    connection, msg = plan
+    now = dt_util.now().replace(hour=11, minute=0, second=0, microsecond=0)
+    today = now.date().isoformat()
+    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    events = coordinator.data["calendar"] = [
+        {"date": today, "slot": "Breakfast", "recipeId": "past"},
+        {"date": today, "slot": "Lunch", "itemType": "note", "title": "Out"},
+        {"date": tomorrow, "slot": "Snack", "recipeId": "snack"},
+        {"date": tomorrow, "slot": "Dinner", "recipeId": "first-dinner"},
+        {"date": tomorrow, "slot": "Dinner", "recipeId": "second-dinner"},
+        {"date": tomorrow, "type": "lunch", "recipeId": "lunch"},
+        {"date": tomorrow, "slot": "Breakfast", "recipeId": msg["recipe_id"]},
+    ]
+    week = sensor.NorishWeekPlannerSensor(coordinator, coordinator.config_entry)
+    coordinator._fetch_trpc_batch = AsyncMock()
+    with (
+        patch.object(dt_util, "now", return_value=now),
+        patch.object(ws, "async_dispatcher_connect") as connect,
+    ):
+        ws.subscribe(
+            coordinator.hass,
+            connection,
+            {"id": 9, "language": "en", "entity_id": msg["entity_id"]},
+        )
+        publish = connect.call_args.args[2]
+        first = connection.send_event.call_args.args[1]
+        assert first["next_recipe_id"] == msg["recipe_id"]
+        assert "next_recipe_id" not in week.extra_state_attributes
+        days = week.extra_state_attributes["week_data"]
+        assert days[0]["meals"][0]["note"] == "Out"
+        order = [meal["recipe_id"] for meal in days[1]["meals"]]
+        assert order == [
+            msg["recipe_id"],
+            "lunch",
+            "first-dinner",
+            "second-dinner",
+            "snack",
+        ]
+        for recipe_id in order:
+            publish()
+            event = connection.send_event.call_args.args[1]
+            assert event == {**first, "next_recipe_id": recipe_id}
+            events.remove(next(e for e in events if e.get("recipeId") == recipe_id))
+        publish()
+        assert "next_recipe_id" not in connection.send_event.call_args.args[1]
+        assert connection.send_event.call_count == len(order) + 1
+        events.append({"date": today, "slot": "Dinner", "recipeId": "private"})
+        connection.user.permissions.check_entity.return_value = False
+        publish()
+        assert "next_recipe_id" not in connection.send_event.call_args.args[1]
+    coordinator._fetch_trpc_batch.assert_not_awaited()
+
+
+def test_planned_recipe_only_in_next_seven_days(coordinator):
+    week = sensor.NorishWeekPlannerSensor(coordinator, coordinator.config_entry)
+    now = dt_util.now()
+    with patch.object(dt_util, "now", return_value=now):
+        assert len(week.extra_state_attributes["week_data"]) == 7
+        assert sensor.next_recipe_id(coordinator) is None
+        events = coordinator.data["calendar"] = [
+            {"date": (now.date() + timedelta(days=i)).isoformat(), "recipeId": str(i)}
+            for i in (-1, 7, 6)
+        ]
+        assert sensor.next_recipe_id(coordinator) == "6"
+        assert week.extra_state_attributes["week_data"][-1]["meal_count"] == 1
+        events.pop()
+        assert sensor.next_recipe_id(coordinator) is None
+        assert week.extra_state_attributes["total_meals"] == 0
 
 
 async def schedule(coordinator, connection, msg):
@@ -812,7 +928,7 @@ async def test_plan_and_single_core_refresh(coordinator, plan, slot):
     connection.send_error.assert_not_called()
     connection.send_result.assert_called_once_with(7, {"refreshed": True})
 
-    week = NorishWeekPlannerSensor(coordinator, coordinator.config_entry)
+    week = sensor.NorishWeekPlannerSensor(coordinator, coordinator.config_entry)
     tomorrow = week.extra_state_attributes["week_data"][1]
     assert tomorrow["meals"][0]["recipe_id"] == msg["recipe_id"]
     assert tomorrow["meals"][0]["type"] == slot.upper()

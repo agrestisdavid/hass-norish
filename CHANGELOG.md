@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-22
+
+### Added
+- The recipe card accepts a CSS length as `height`, for example to fit a popup.
+- The card starts at the next planned dish.
+- Dish, cooking step, shopping selection and meal plan form survive closing and
+  reopening a popup for 30 minutes on the same page.
+- CSS custom properties for accent text and secondary button, day and meal colors.
+
+### Changed
+- Today's meals stay visible for three hours after their default time instead of 30 minutes.
+
 ## [1.9.0] - 2026-12-22
 
 Changes in the [agrestisdavid/hass-norish](https://github.com/agrestisdavid/hass-norish) fork.
